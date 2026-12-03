@@ -1,0 +1,16 @@
+{
+  "name": "nethra-webhook",
+  "version": "1.0.0",
+  "description": "Bolna webhook for Chendure Dental Care: saves appointments to Google Sheets and sends a WhatsApp alert",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "googleapis": "^144.0.0"
+  }
+}
