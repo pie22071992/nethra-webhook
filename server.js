@@ -1,0 +1,202 @@
+// Nethra webhook for Chendure Dental Care
+// Bolna posts call data here -> we save the appointment to Google Sheets
+// and send the clinic a WhatsApp message.
+
+const express = require("express");
+const { google } = require("googleapis");
+
+const app = express();
+app.use(express.json({ limit: "2mb" }));
+
+const {
+  PORT = 3000,
+  WEBHOOK_SECRET,               // optional: add ?key=... to the webhook URL in Bolna
+  GOOGLE_SERVICE_ACCOUNT_JSON,  // whole service-account JSON, pasted as one value
+  SHEET_ID,                     // the long ID from the Google Sheet URL
+  SHEET_TAB = "Appointments",   // tab name inside the sheet
+  WHATSAPP_TOKEN,               // Meta WhatsApp Cloud API access token
+  WHATSAPP_PHONE_NUMBER_ID,     // Meta "Phone number ID" (not the phone number)
+  CLINIC_WHATSAPP_NUMBER,       // clinic's number with country code, digits only: 919876543210
+  WHATSAPP_TEMPLATE_NAME,       // approved template name (recommended)
+  WHATSAPP_TEMPLATE_LANG = "en",
+} = process.env;
+
+// Calls already handled (Bolna sends several updates per call)
+const handled = new Set();
+
+// ---------- helpers ----------
+
+// Turn Bolna's nested extracted_data into { "Patient Name": "Ravi", ... }
+function flattenExtractions(extracted) {
+  const out = {};
+  if (!extracted || typeof extracted !== "object") return out;
+  for (const [key, value] of Object.entries(extracted)) {
+    if (value && typeof value === "object" && !("subjective" in value) && !("objective" in value)) {
+      // category -> extractions
+      for (const [name, result] of Object.entries(value)) {
+        out[name] = pickValue(result);
+      }
+    } else {
+      out[key] = pickValue(value); // old flat shape
+    }
+  }
+  return out;
+}
+
+function pickValue(result) {
+  if (result === null || result === undefined) return "";
+  if (typeof result !== "object") return String(result);
+  return result.objective ?? result.subjective ?? "";
+}
+
+// Find a field even if the name is written slightly differently
+function field(data, ...names) {
+  const norm = (s) => s.toLowerCase().replace(/[^a-z]/g, "");
+  const keys = Object.keys(data);
+  for (const n of names) {
+    const hit = keys.find((k) => norm(k) === norm(n));
+    if (hit && data[hit]) return data[hit];
+  }
+  return "";
+}
+
+function nowIST() {
+  return new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+}
+
+// ---------- Google Sheets ----------
+
+let sheetsClient;
+function sheets() {
+  if (!sheetsClient) {
+    const creds = JSON.parse(GOOGLE_SERVICE_ACCOUNT_JSON);
+    const auth = new google.auth.GoogleAuth({
+      credentials: creds,
+      scopes: ["https://www.googleapis.com/auth/spreadsheets"],
+    });
+    sheetsClient = google.sheets({ version: "v4", auth });
+  }
+  return sheetsClient;
+}
+
+async function alreadyInSheet(executionId) {
+  const res = await sheets().spreadsheets.values.get({
+    spreadsheetId: SHEET_ID,
+    range: `${SHEET_TAB}!B:B`,
+  });
+  return (res.data.values || []).some((row) => row[0] === executionId);
+}
+
+async function saveToSheet(a) {
+  await sheets().spreadsheets.values.append({
+    spreadsheetId: SHEET_ID,
+    range: `${SHEET_TAB}!A1`,
+    valueInputOption: "USER_ENTERED",
+    requestBody: {
+      values: [[
+        a.receivedAt, a.executionId, a.name, a.phone, a.date, a.time,
+        a.reason, a.callerNumber, a.summary, a.recordingUrl,
+      ]],
+    },
+  });
+}
+
+// ---------- WhatsApp (Meta Cloud API) ----------
+
+async function sendWhatsApp(a) {
+  const url = `https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/messages`;
+
+  let body;
+  if (WHATSAPP_TEMPLATE_NAME) {
+    // Template body must have 5 variables in this order:
+    // {{1}} name, {{2}} phone, {{3}} date, {{4}} time, {{5}} reason
+    const p = [a.name, a.phone, a.date, a.time, a.reason].map((t) => ({
+      type: "text",
+      text: (t || "-").toString().slice(0, 200),
+    }));
+    body = {
+      messaging_product: "whatsapp",
+      to: CLINIC_WHATSAPP_NUMBER,
+      type: "template",
+      template: {
+        name: WHATSAPP_TEMPLATE_NAME,
+        language: { code: WHATSAPP_TEMPLATE_LANG },
+        components: [{ type: "body", parameters: p }],
+      },
+    };
+  } else {
+    // Plain text only arrives if the clinic messaged this number in the last 24 hours
+    body = {
+      messaging_product: "whatsapp",
+      to: CLINIC_WHATSAPP_NUMBER,
+      type: "text",
+      text: {
+        body:
+          `New appointment from Nethra\n` +
+          `Name: ${a.name || "-"}\nPhone: ${a.phone || "-"}\n` +
+          `Date: ${a.date || "-"}\nTime: ${a.time || "-"}\nReason: ${a.reason || "-"}`,
+      },
+    };
+  }
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`WhatsApp error ${res.status}: ${await res.text()}`);
+}
+
+// ---------- routes ----------
+
+app.get("/", (_req, res) => res.send("Nethra webhook is running"));
+
+app.post("/webhook", async (req, res) => {
+  if (WEBHOOK_SECRET && req.query.key !== WEBHOOK_SECRET) {
+    return res.status(401).send("unauthorized");
+  }
+  res.status(200).send("ok"); // reply to Bolna fast, then do the work
+
+  const ex = req.body || {};
+  try {
+    if (ex.status !== "completed") return;            // wait for the final update
+    if (!ex.id || handled.has(ex.id)) return;          // skip repeats
+    handled.add(ex.id);
+
+    const transcript = ex.transcript || "";
+    if (!/^user:/m.test(transcript)) return;           // caller never spoke
+
+    const data = flattenExtractions(ex.extracted_data);
+    const tel = ex.telephony_data || {};
+
+    const appt = {
+      receivedAt: nowIST(),
+      executionId: ex.id,
+      name: field(data, "Patient Name", "Name"),
+      phone: field(data, "Phone Number", "Phone", "Mobile") || ex.user_number || tel.from_number || "",
+      date: field(data, "Appointment Date", "Date"),
+      time: field(data, "Appointment Time", "Time"),
+      reason: field(data, "Reason", "Treatment", "Problem", "Call Reason"),
+      callerNumber: ex.user_number || tel.from_number || "",
+      summary: ex.summary || "",
+      recordingUrl: tel.recording_url || "",
+    };
+
+    // Only act if an appointment was actually booked
+    if (!appt.date && !appt.time) {
+      console.log(`Call ${ex.id}: no appointment details, skipped`);
+      return;
+    }
+
+    if (await alreadyInSheet(ex.id)) return;          // safe after a restart
+    await saveToSheet(appt);
+    console.log(`Call ${ex.id}: saved to sheet`);
+
+    await sendWhatsApp(appt);
+    console.log(`Call ${ex.id}: WhatsApp sent`);
+  } catch (err) {
+    console.error(`Call ${ex.id}:`, err.message);
+  }
+});
+
+app.listen(PORT, () => console.log(`Listening on ${PORT}`));
