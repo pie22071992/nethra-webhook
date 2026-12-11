@@ -144,12 +144,56 @@ async function sendWhatsApp(a) {
     headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`WhatsApp error ${res.status}: ${await res.text()}`);
+  const text = await res.text();
+  if (!res.ok) throw new Error(`WhatsApp error ${res.status}: ${text}`);
+  try {
+    const id = JSON.parse(text).messages?.[0]?.id;
+    if (id) console.log(`WhatsApp message id: ${id}`);
+  } catch (_) {}
 }
 
 // ---------- routes ----------
 
 app.get("/", (_req, res) => res.send("Nethra webhook is running"));
+
+// ---------- Meta WhatsApp status webhook ----------
+// Meta calls this to report whether each message was sent, delivered, read or failed.
+
+app.get("/meta-webhook", (req, res) => {
+  const { META_VERIFY_TOKEN } = process.env;
+  if (
+    req.query["hub.mode"] === "subscribe" &&
+    META_VERIFY_TOKEN &&
+    req.query["hub.verify_token"] === META_VERIFY_TOKEN
+  ) {
+    return res.status(200).send(req.query["hub.challenge"]);
+  }
+  res.sendStatus(403);
+});
+
+app.post("/meta-webhook", (req, res) => {
+  res.sendStatus(200);
+  try {
+    for (const entry of req.body?.entry || []) {
+      for (const change of entry.changes || []) {
+        const v = change.value || {};
+        for (const s of v.statuses || []) {
+          const errs = (s.errors || [])
+            .map((e) => `${e.code} ${e.title || ""} ${e.error_data?.details || e.message || ""}`.trim())
+            .join(" | ");
+          console.log(
+            `WA status: ${s.status} to ${s.recipient_id} id ${s.id}` + (errs ? ` ERROR: ${errs}` : "")
+          );
+        }
+        for (const m of v.messages || []) {
+          console.log(`WA incoming from ${m.from}: ${m.type}`);
+        }
+      }
+    }
+  } catch (err) {
+    console.error("meta-webhook:", err.message);
+  }
+});
 
 app.post("/webhook", async (req, res) => {
   if (WEBHOOK_SECRET && req.query.key !== WEBHOOK_SECRET) {
