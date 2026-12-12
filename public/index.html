@@ -76,7 +76,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 <header class="hero band" id="top"><div class="wrap">
   <div>
     <h1>Gentle dental care for the whole family</h1>
-    <p>Check-ups, cleaning, fillings, root canal and more at our clinic on Annur–Karanampet Road, Samalapuram. Book in a minute and we’ll confirm your time on WhatsApp.</p>
+    <p>Check-ups, cleaning, fillings, root canal and more at our clinic on Annur–Karanampet Road, Samalapuram. Book online in a minute and we’ll confirm your time.</p>
     <div class="cta">
       <a class="btn" href="#book">Book appointment</a>
       <a class="btn alt" href="https://wa.me/919042366909">WhatsApp 90423 66909</a>
@@ -131,15 +131,15 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 <section class="band" id="book" style="background:var(--tint)"><div class="wrap split">
   <div>
     <h2>Book an appointment</h2>
-    <p>Send your details and preferred time. The form opens WhatsApp with your request ready to send to the clinic.</p>
+    <p>Send your details and preferred time. The clinic will call or WhatsApp you to confirm.</p>
     <div class="steps">
       <div class="step"><span>1</span><p>Fill in your name, phone and a time that suits you.</p></div>
-      <div class="step"><span>2</span><p>Tap “Send on WhatsApp” and press send in WhatsApp.</p></div>
+      <div class="step"><span>2</span><p>Tap “Request appointment”.</p></div>
       <div class="step"><span>3</span><p>The clinic replies to confirm your appointment.</p></div>
     </div>
     <p class="note" style="margin-top:18px">For tooth pain or swelling, please call 90423 66909 directly.</p>
   </div>
-  <form id="f" style="background:var(--bg)">
+  <form id="f" style="background:var(--bg);position:relative">
     <label>Name<input id="nm" required autocomplete="name" placeholder="Your full name"></label>
     <label>Phone<input id="ph" required type="tel" inputmode="tel" autocomplete="tel" placeholder="10-digit mobile number"></label>
     <div class="two">
@@ -148,7 +148,8 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
     </div>
     <label>Reason<select id="rs"></select></label>
     <label>Anything else? <textarea id="ms" rows="3" placeholder="Optional"></textarea></label>
-    <button class="btn" type="submit">Send on WhatsApp</button>
+    <input id="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">
+    <button class="btn" id="sb" type="submit">Request appointment</button>
     <a id="go" class="btn" style="display:none" href="#">Open WhatsApp</a>
     <p class="note" id="out" aria-live="polite"></p>
   </form>
@@ -194,15 +195,28 @@ const d=new Date(),pad=n=>String(n).padStart(2,'0');
 const today=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const dt=document.getElementById('dt');dt.min=today;dt.value=today;
 const f=document.getElementById('f'),go=document.getElementById('go'),out=document.getElementById('out');
-f.addEventListener('submit',e=>{
+const sb=document.getElementById('sb');
+const API='https://nethra-webhook.onrender.com/website-booking';
+f.addEventListener('submit',async e=>{
   e.preventDefault();
   const v=id=>document.getElementById(id).value.trim();
   const [y,m,dd]=v('dt').split('-');
-  const msg=`New appointment request (website)\nName: ${v('nm')}\nPhone: ${v('ph')}\nDate: ${dd}-${m}-${y}\nTime: ${v('tm')}\nReason: ${v('rs')}`+(v('ms')?`\nNote: ${v('ms')}`:'');
-  const url='https://wa.me/919042366909?text='+encodeURIComponent(msg);
-  go.href=url;go.style.display='inline-flex';
-  out.textContent='Tap “Open WhatsApp” and press send to request your appointment.';
-  go.focus();
+  const data={name:v('nm'),phone:v('ph'),date:`${dd}-${m}-${y}`,time:v('tm'),reason:v('rs'),note:v('ms'),website:v('hp')};
+  const msg=`New appointment request (website)\nName: ${data.name}\nPhone: ${data.phone}\nDate: ${data.date}\nTime: ${data.time}\nReason: ${data.reason}`+(data.note?`\nNote: ${data.note}`:'');
+  go.href='https://wa.me/919042366909?text='+encodeURIComponent(msg);
+  sb.disabled=true;sb.textContent='Sending…';go.style.display='none';
+  out.textContent='Sending your request. This can take up to a minute.';
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),70000);
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:ctl.signal});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok||!j.ok)throw new Error(j.error||'failed');
+    out.textContent='Thank you! Your request has reached the clinic. We will call or WhatsApp you to confirm your time.';
+    f.reset();dt.value=today;sb.textContent='Request sent';
+  }catch(err){
+    out.textContent='We could not send it online. Tap “Open WhatsApp” to send your request directly, or call 90423 66909.';
+    go.style.display='inline-flex';sb.disabled=false;sb.textContent='Try again';
+  }finally{clearTimeout(timer)}
 });
 }
 </script>

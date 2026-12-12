@@ -243,4 +243,65 @@ app.post("/webhook", async (req, res) => {
   }
 });
 
+// ---------- Website booking form ----------
+// The clinic website (chendure-dental-care.onrender.com) posts here.
+
+const SITE_ORIGINS = ["https://chendure-dental-care.onrender.com"];
+const recentIps = new Map(); // simple rate limit: 5 requests / 10 min per IP
+
+app.use("/website-booking", (req, res, next) => {
+  const origin = req.headers.origin;
+  if (SITE_ORIGINS.includes(origin)) {
+    res.set("Access-Control-Allow-Origin", origin);
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
+app.post("/website-booking", async (req, res) => {
+  const b = req.body || {};
+  const clean = (v, n = 100) => String(v || "").replace(/[\r\n]+/g, " ").trim().slice(0, n);
+
+  if (b.website) return res.json({ ok: true }); // honeypot field filled = bot
+
+  const ip = (req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim();
+  const now = Date.now();
+  const hits = (recentIps.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  if (hits.length >= 5) return res.status(429).json({ ok: false, error: "Too many requests" });
+  recentIps.set(ip, [...hits, now]);
+
+  const appt = {
+    receivedAt: nowIST(),
+    executionId: `web-${now}`,
+    name: clean(b.name, 60),
+    phone: clean(b.phone, 20),
+    date: clean(b.date, 20),
+    time: clean(b.time, 20),
+    reason: clean(b.reason, 60),
+    callerNumber: "website",
+    summary: clean(b.note, 300),
+    recordingUrl: "",
+  };
+  if (!appt.name || !/^[0-9+\s-]{8,16}$/.test(appt.phone) || !appt.date) {
+    return res.status(400).json({ ok: false, error: "Name, phone and date are required" });
+  }
+
+  try {
+    await saveToSheet(appt);
+    console.log(`Website booking ${appt.executionId}: saved to sheet`);
+  } catch (err) {
+    console.error(`Website booking ${appt.executionId}: sheet error:`, err.message);
+    return res.status(500).json({ ok: false, error: "Could not save booking" });
+  }
+  res.json({ ok: true });
+  try {
+    await sendWhatsApp(appt);
+    console.log(`Website booking ${appt.executionId}: WhatsApp sent`);
+  } catch (err) {
+    console.error(`Website booking ${appt.executionId}: WhatsApp error:`, err.message);
+  }
+});
+
 app.listen(PORT, () => console.log(`Listening on ${PORT}`));
