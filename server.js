@@ -304,4 +304,25 @@ app.post("/website-booking", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => console.log(`Listening on ${PORT}`));
+// ---------- One-time Cloud API registration of the phone number ----------
+// Set REGISTER_PHONE=1 in Render to register WHATSAPP_PHONE_NUMBER_ID on startup.
+// A random 6-digit two-step PIN is used (not logged); it can be changed later in WhatsApp Manager.
+async function registerPhone() {
+  if (process.env.REGISTER_PHONE !== "1") return;
+  const pin = String(require("crypto").randomInt(100000, 1000000));
+  try {
+    const r = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/register`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", pin }),
+    });
+    console.log(`Phone register ${WHATSAPP_PHONE_NUMBER_ID}: ${r.status} ${await r.text()}`);
+  } catch (err) {
+    console.error("Phone register error:", err.message);
+  }
+}
+
+app.listen(PORT, () => {
+  console.log(`Listening on ${PORT}`);
+  registerPhone();
+});
