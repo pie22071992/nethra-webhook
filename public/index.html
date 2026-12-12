@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chendure Dental Care</title>
+<meta name="claude:search" content="Website for a family dental clinic with treatments, clinic details, a map link and an appointment request form that opens WhatsApp. Clean white and deep blue layout with an illustrated tooth and dental chair. Also known as a dentist landing page or clinic homepage.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#07202c);--ink:light-dark(#0a2a38,#e8f3f7);--soft:light-dark(#5a7380,#9fb9c4);--blue:#0b5a7a;--deep:light-dark(#0b4560,#0e3446);--tint:light-dark(#e6f3f8,#0c2d3b);--coral:#ff6b4a;--line:light-dark(#d5e6ed,#1d4456)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Outfit,system-ui,sans-serif;line-height:1.08;margin:0 0 .4em}
+h1{font-size:clamp(34px,5.2vw,52px);font-weight:700}
+h2{font-size:clamp(28px,3.6vw,40px);font-weight:600}
+h3{font-size:19px;font-weight:600}
+p{margin:0 0 1em;max-width:62ch}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(36px,5vw,80px);padding-inline:max(5vw,16px)}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px max(5vw,16px)}
+nav .wrap{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:10px;font:700 19px Outfit,sans-serif;text-decoration:none;margin-right:auto}
+.links{display:flex;gap:18px;flex-wrap:wrap}
+.links a{text-decoration:none;color:var(--soft);font-weight:500}
+.links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 22px;border-radius:999px;border:0;background:var(--coral);color:#fff;font:600 16px Inter,sans-serif;text-decoration:none;cursor:pointer}
+.btn.alt{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.7)}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.hero{background:var(--deep);color:#fff}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero p{color:#cfe6ef;font-size:18px}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}
+.facts{display:flex;gap:28px;flex-wrap:wrap;margin-top:30px;color:#cfe6ef;font-size:15px}
+.facts b{display:block;color:#fff;font:600 20px Outfit,sans-serif}
+.art svg{width:100%;height:auto;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:18px;margin-top:28px}
+.card{background:var(--tint);border-radius:18px;padding:22px}
+.card svg{width:40px;height:40px;margin-bottom:12px}
+.card p{color:var(--soft);margin:0}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+.steps{display:grid;gap:14px;margin-top:20px}
+.step{display:flex;gap:14px;align-items:flex-start}
+.step span{flex:none;width:34px;height:34px;border-radius:50%;background:var(--coral);color:#fff;display:grid;place-items:center;font:600 16px Outfit,sans-serif}
+.step p{margin:4px 0 0}
+form{background:var(--tint);border-radius:22px;padding:clamp(20px,3vw,32px);display:grid;gap:14px}
+label{font-weight:600;font-size:15px;display:grid;gap:6px}
+input,select,textarea{font:16px Inter,sans-serif;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:46px;width:100%}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.note{font-size:14px;color:var(--soft);margin:0}
+.visit{background:var(--blue);color:#fff}
+.visit .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:28px}
+.visit h3{color:#fff}
+.visit p{color:#d6ecf4;margin:0 0 .5em}
+.visit a{color:#fff;font-weight:600}
+footer{padding:22px max(5vw,16px);color:var(--soft);font-size:14px;border-top:1px solid var(--line)}
+footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:760px){.hero .wrap,.split{grid-template-columns:minmax(0,1fr)}.art{order:-1;max-width:420px}.links{display:none}.two{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+
+<nav><div class="wrap">
+  <a class="logo" href="#top">
+    <svg width="30" height="30" viewBox="0 0 40 40" aria-hidden="true"><path d="M12 5c-5 0-8 4-8 9 0 6 3 9 4 15 1 5 2 8 4 8 3 0 3-7 5-10 1-2 2-2 3-2s2 0 3 2c2 3 2 10 5 10 2 0 3-3 4-8 1-6 4-9 4-15 0-5-3-9-8-9-4 0-5 2-8 2s-4-2-8-2z" fill="#0b5a7a"/><path d="M11 10c-2 1-3 3-3 5" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>
+    Chendure Dental Care
+  </a>
+  <div class="links"><a href="#treatments">Treatments</a><a href="#book">Book</a><a href="#visit">Visit us</a></div>
+  <a class="btn" href="#book">Book appointment</a>
+</div></nav>
+
+<header class="hero band" id="top"><div class="wrap">
+  <div>
+    <h1>Gentle dental care for the whole family</h1>
+    <p>Check-ups, cleaning, fillings, root canal and more at our clinic on Annur–Karanampet Road, Samalapuram. Book in a minute and we’ll confirm your time on WhatsApp.</p>
+    <div class="cta">
+      <a class="btn" href="#book">Book appointment</a>
+      <a class="btn alt" href="https://wa.me/919042366909">WhatsApp 90423 66909</a>
+    </div>
+    <div class="facts">
+      <div><b>Dr. K. Harichandrika</b>Dentist</div>
+      <div><b>Samalapuram</b>Tamil Nadu 641663</div>
+      <div><b>9 AM – 9 PM</b>Open all days</div>
+      <div><b>90423 66909</b>Call or WhatsApp</div>
+    </div>
+  </div>
+  <div class="art" aria-hidden="true">
+    <svg viewBox="0 0 520 440">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a7aa0"/><stop offset="1" stop-color="#0e5878"/></linearGradient>
+        <linearGradient id="tooth" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dcecf2"/></linearGradient>
+        <linearGradient id="seat" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff8a6e"/><stop offset="1" stop-color="#ff6b4a"/></linearGradient>
+      </defs>
+      <rect x="20" y="20" width="480" height="400" rx="36" fill="url(#sky)"/>
+      <rect x="60" y="56" width="150" height="110" rx="10" fill="#2b8db3"/>
+      <rect x="70" y="66" width="62" height="90" rx="4" fill="#bfe3f0" opacity=".55"/>
+      <rect x="138" y="66" width="62" height="90" rx="4" fill="#bfe3f0" opacity=".4"/>
+      <circle cx="400" cy="92" r="40" fill="#fff6d6" opacity=".9"/>
+      <circle cx="400" cy="92" r="26" fill="#fff" />
+      <line x1="400" y1="20" x2="400" y2="52" stroke="#d7eef6" stroke-width="5"/>
+      <ellipse cx="270" cy="392" rx="190" ry="16" fill="#0a4560" opacity=".55"/>
+      <rect x="250" y="300" width="22" height="86" rx="6" fill="#d9e6eb"/>
+      <rect x="196" y="378" width="130" height="16" rx="8" fill="#c6d6dd"/>
+      <path d="M108 300 L206 266 L380 266 Q406 266 410 290 L414 318 Q416 330 402 330 L120 330 Q96 330 96 312 Z" fill="url(#seat)"/>
+      <path d="M380 266 L430 176 Q440 158 456 166 Q470 174 462 192 L414 300 Z" fill="#ff7b5c"/>
+      <path d="M440 168 Q456 160 470 170" stroke="#ffb3a1" stroke-width="5" fill="none" stroke-linecap="round"/>
+      <path d="M120 330 L402 330 L398 340 L124 340 Z" fill="#c9482b"/>
+      <rect x="292" y="210" width="10" height="70" rx="4" fill="#cfdde3"/>
+      <path d="M297 210 Q297 186 330 186 L372 186" stroke="#cfdde3" stroke-width="8" fill="none" stroke-linecap="round"/>
+      <circle cx="372" cy="186" r="14" fill="#fff6d6"/>
+      <g transform="translate(110 120)">
+        <path d="M56 0c-26 0-42 20-42 46 0 30 16 46 20 76 4 24 10 40 22 40 14 0 14-34 24-50 5-8 10-10 16-10s11 2 16 10c10 16 10 50 24 50 12 0 18-16 22-40 4-30 20-46 20-76 0-26-16-46-42-46-20 0-26 10-40 10S76 0 56 0z" fill="url(#tooth)"/>
+        <path d="M40 28c-10 6-14 16-14 26" stroke="#ffffff" stroke-width="8" fill="none" stroke-linecap="round"/>
+        <path d="M150 60c0 16-6 30-10 46" stroke="#b9d5e0" stroke-width="7" fill="none" stroke-linecap="round" opacity=".7"/>
+      </g>
+      <g fill="#fff6d6"><path d="M300 120l5 14 14 5-14 5-5 14-5-14-14-5 14-5z"/><path d="M92 236l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/></g>
+    </svg>
+  </div>
+</div></header>
+
+<section class="band" id="treatments"><div class="wrap">
+  <h2>Treatments</h2>
+  <p>Everyday dental care and treatment under one roof.</p>
+  <div class="grid" id="tx"></div>
+</div></section>
+
+<section class="band" id="book" style="background:var(--tint)"><div class="wrap split">
+  <div>
+    <h2>Book an appointment</h2>
+    <p>Send your details and preferred time. The form opens WhatsApp with your request ready to send to the clinic.</p>
+    <div class="steps">
+      <div class="step"><span>1</span><p>Fill in your name, phone and a time that suits you.</p></div>
+      <div class="step"><span>2</span><p>Tap “Send on WhatsApp” and press send in WhatsApp.</p></div>
+      <div class="step"><span>3</span><p>The clinic replies to confirm your appointment.</p></div>
+    </div>
+    <p class="note" style="margin-top:18px">For tooth pain or swelling, please call 90423 66909 directly.</p>
+  </div>
+  <form id="f" style="background:var(--bg)">
+    <label>Name<input id="nm" required autocomplete="name" placeholder="Your full name"></label>
+    <label>Phone<input id="ph" required type="tel" inputmode="tel" autocomplete="tel" placeholder="10-digit mobile number"></label>
+    <div class="two">
+      <label>Date<input id="dt" type="date" required></label>
+      <label>Time<select id="tm"><option>Morning</option><option>Afternoon</option><option>Evening</option></select></label>
+    </div>
+    <label>Reason<select id="rs"></select></label>
+    <label>Anything else? <textarea id="ms" rows="3" placeholder="Optional"></textarea></label>
+    <button class="btn" type="submit">Send on WhatsApp</button>
+    <a id="go" class="btn" style="display:none" href="#">Open WhatsApp</a>
+    <p class="note" id="out" aria-live="polite"></p>
+  </form>
+</div></section>
+
+<section class="visit band" id="visit"><div class="wrap">
+  <div>
+    <h3>Address</h3>
+    <p>Chendure Dental Care<br>Annur–Karanampet Road<br>Samalapuram, Tamil Nadu 641663</p>
+    <p><a href="https://share.google/91iMHe6rXMMQH4JsZ">Open in Google Maps</a></p>
+  </div>
+  <div>
+    <h3>Call or WhatsApp</h3>
+    <p style="font:600 26px Outfit,sans-serif;color:#fff">90423 66909</p>
+    <p><a href="https://wa.me/919042366909">Chat on WhatsApp</a></p>
+  </div>
+  <div>
+    <h3>Clinic hours</h3>
+    <p style="font:600 26px Outfit,sans-serif;color:#fff">9 AM – 9 PM</p>
+    <p>Open all days</p>
+    <p><a href="https://www.instagram.com/chendure_dental_care/">Instagram @chendure_dental_care</a></p>
+  </div>
+</div></section>
+
+<footer><div class="wrap"><span>© Chendure Dental Care, Samalapuram</span><span>Call 90423 66909</span></div></footer>
+
+<script>
+{
+const tx=[
+ ["Check-up & cleaning","Routine examination, scaling and polishing to keep teeth and gums healthy.","M8 26c0-8 6-14 14-14s14 6 14 14-6 12-14 12S8 34 8 26z"],
+ ["Fillings","Tooth-coloured fillings to repair cavities and chipped teeth.","M10 14h20v8a10 10 0 0 1-20 0z"],
+ ["Root canal treatment","Saves an infected tooth and relieves pain.","M20 6v28M14 12l6-6 6 6"],
+ ["Extraction","Gentle removal of damaged or wisdom teeth.","M12 10l16 20M28 10L12 30"],
+ ["Crowns & bridges","Restore broken or missing teeth with strong, natural-looking caps.","M8 20l6-10 6 8 6-8 6 10v10H8z"],
+ ["Braces & aligners","Straighten crowded or gapped teeth.","M6 20h28M10 14v12M20 14v12M30 14v12"],
+ ["Teeth whitening","Brighten stained or dull teeth safely.","M20 6l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"],
+ ["Kids’ dentistry","Friendly care and early check-ups for children.","M20 8a6 6 0 1 1 0 12 6 6 0 0 1 0-12zM10 34c0-6 4-10 10-10s10 4 10 10"]
+];
+document.getElementById('tx').innerHTML=tx.map(([t,d,p])=>`<div class="card"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#0b5a7a" opacity=".12"/><path d="${p}" fill="none" stroke="#ff6b4a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><h3>${t}</h3><p>${d}</p></div>`).join('');
+const rs=document.getElementById('rs');
+rs.innerHTML=['Check-up','Tooth pain',...tx.slice(1).map(x=>x[0]),'Other'].map(x=>`<option>${x}</option>`).join('');
+const d=new Date(),pad=n=>String(n).padStart(2,'0');
+const today=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const dt=document.getElementById('dt');dt.min=today;dt.value=today;
+const f=document.getElementById('f'),go=document.getElementById('go'),out=document.getElementById('out');
+f.addEventListener('submit',e=>{
+  e.preventDefault();
+  const v=id=>document.getElementById(id).value.trim();
+  const [y,m,dd]=v('dt').split('-');
+  const msg=`New appointment request (website)\nName: ${v('nm')}\nPhone: ${v('ph')}\nDate: ${dd}-${m}-${y}\nTime: ${v('tm')}\nReason: ${v('rs')}`+(v('ms')?`\nNote: ${v('ms')}`:'');
+  const url='https://wa.me/919042366909?text='+encodeURIComponent(msg);
+  go.href=url;go.style.display='inline-flex';
+  out.textContent='Tap “Open WhatsApp” and press send to request your appointment.';
+  go.focus();
+});
+}
+</script>
+</body>
+</html>
