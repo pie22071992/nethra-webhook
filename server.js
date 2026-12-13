@@ -307,8 +307,25 @@ app.post("/website-booking", async (req, res) => {
 // ---------- One-time Cloud API registration of the phone number ----------
 // Set REGISTER_PHONE=1 in Render to register WHATSAPP_PHONE_NUMBER_ID on startup.
 // A random 6-digit two-step PIN is used (not logged); it can be changed later in WhatsApp Manager.
+async function diag() {
+  const g = async (path) => {
+    try {
+      const r = await fetch(`https://graph.facebook.com/v21.0/${path}`, {
+        headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
+      });
+      console.log(`DIAG ${path.split("?")[0]}: ${r.status} ${(await r.text()).slice(0, 600)}`);
+    } catch (e) {
+      console.log(`DIAG ${path} error: ${e.message}`);
+    }
+  };
+  await g("me?fields=id,name");
+  await g("me/permissions");
+  await g(`${WHATSAPP_PHONE_NUMBER_ID}?fields=display_phone_number,verified_name,code_verification_status,name_status,status,platform_type`);
+}
+
 async function registerPhone() {
   if (process.env.REGISTER_PHONE !== "1") return;
+  await diag();
   const pin = String(require("crypto").randomInt(100000, 1000000));
   try {
     const r = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/register`, {
