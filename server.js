@@ -320,12 +320,27 @@ async function diag() {
   };
   await g("me?fields=id,name");
   await g("me/permissions");
-  await g(`${WHATSAPP_PHONE_NUMBER_ID}?fields=display_phone_number,verified_name,code_verification_status,name_status,status,platform_type`);
+  try {
+    const r = await fetch(
+      `https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}?fields=display_phone_number,verified_name,code_verification_status,name_status,status,platform_type`,
+      { headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` } }
+    );
+    const j = await r.json();
+    console.log(`DIAG phone: ${JSON.stringify(j).slice(0, 600)}`);
+    return j;
+  } catch (e) {
+    console.log(`DIAG phone error: ${e.message}`);
+    return {};
+  }
 }
 
 async function registerPhone() {
   if (process.env.REGISTER_PHONE !== "1") return;
-  await diag();
+  const phone = await diag();
+  if (phone.status === "CONNECTED") {
+    console.log("Phone already connected, skipping register");
+    return;
+  }
   const pin = String(require("crypto").randomInt(100000, 1000000));
   try {
     const r = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/register`, {
