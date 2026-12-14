@@ -163,6 +163,35 @@ function toWhatsAppNumber(raw) {
   return "";
 }
 
+// Pick the patient's language: "ta" (Tamil) or "en" (English).
+// Uses an explicit hint (website form / Bolna "Language" extraction) or Tamil script in the transcript.
+// Default is Tamil, since most patients of the clinic speak Tamil.
+function pickLanguage(hint, transcript) {
+  const h = String(hint || "").toLowerCase();
+  if (/english|^en$/.test(h)) return "en";
+  if (/tamil|தமிழ்|^ta$/.test(h)) return "ta";
+  const userLines = String(transcript || "")
+    .split("\n")
+    .filter((l) => /^user:/i.test(l))
+    .join(" ");
+  if (/[஀-௿]/.test(userLines)) return "ta";
+  return process.env.PATIENT_DEFAULT_LANG || "ta";
+}
+
+async function sendTemplateTo(to, tpl, lang, params) {
+  const res = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to,
+      type: "template",
+      template: { name: tpl, language: { code: lang }, components: [{ type: "body", parameters: params }] },
+    }),
+  });
+  return { ok: res.ok, status: res.status, text: await res.text() };
+}
+
 async function sendPatientConfirmation(a) {
   const tpl = process.env.PATIENT_TEMPLATE_NAME;
   if (!tpl) return;
@@ -171,27 +200,21 @@ async function sendPatientConfirmation(a) {
     console.log(`Patient confirmation skipped: no valid number (${a.phone || "-"})`);
     return;
   }
-  const p = [a.name || "there", a.date || "-", a.time || "-"].map((t) => ({
+  const p = [a.name || "-", a.date || "-", a.time || "-"].map((t) => ({
     type: "text",
     text: t.toString().slice(0, 100),
   }));
-  const res = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      to,
-      type: "template",
-      template: {
-        name: tpl,
-        language: { code: process.env.PATIENT_TEMPLATE_LANG || "en" },
-        components: [{ type: "body", parameters: p }],
-      },
-    }),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Patient WhatsApp error ${res.status}: ${text}`);
-  console.log(`Patient confirmation sent to ${to.slice(0, 4)}******${to.slice(-2)}`);
+  const masked = `${to.slice(0, 4)}******${to.slice(-2)}`;
+  const lang = a.lang || "ta";
+  let r = await sendTemplateTo(to, tpl, lang, p);
+  if (!r.ok && lang !== "en") {
+    // e.g. Tamil version not approved yet -> fall back to English
+    console.log(`Patient confirmation (${lang}) failed ${r.status}, retrying in English`);
+    r = await sendTemplateTo(to, tpl, "en", p);
+    if (r.ok) return console.log(`Patient confirmation sent (en) to ${masked}`);
+  }
+  if (!r.ok) throw new Error(`Patient WhatsApp error ${r.status}: ${r.text}`);
+  console.log(`Patient confirmation sent (${lang}) to ${masked}`);
 }
 
 // ---------- routes ----------
@@ -266,6 +289,7 @@ app.post("/webhook", async (req, res) => {
       callerNumber: ex.user_number || tel.from_number || "",
       summary: ex.summary || "",
       recordingUrl: tel.recording_url || "",
+      lang: pickLanguage(field(data, "Language", "Preferred Language", "Patient Language"), transcript),
     };
 
     // Only act if an appointment was actually booked
@@ -334,6 +358,7 @@ app.post("/website-booking", async (req, res) => {
     callerNumber: "website",
     summary: clean(b.note, 300),
     recordingUrl: "",
+    lang: pickLanguage(clean(b.lang, 10), ""),
   };
   if (!appt.name || !/^[0-9+\s-]{8,16}$/.test(appt.phone) || !appt.date) {
     return res.status(400).json({ ok: false, error: "Name, phone and date are required" });

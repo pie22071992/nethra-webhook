@@ -147,6 +147,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
       <label>Time<select id="tm"><option>Morning</option><option>Afternoon</option><option>Evening</option></select></label>
     </div>
     <label>Reason<select id="rs"></select></label>
+    <label>WhatsApp confirmation language<select id="lg"><option value="ta">தமிழ் (Tamil)</option><option value="en">English</option></select></label>
     <label>Anything else? <textarea id="ms" rows="3" placeholder="Optional"></textarea></label>
     <input id="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">
     <button class="btn" id="sb" type="submit">Request appointment</button>
@@ -201,7 +202,7 @@ f.addEventListener('submit',async e=>{
   e.preventDefault();
   const v=id=>document.getElementById(id).value.trim();
   const [y,m,dd]=v('dt').split('-');
-  const data={name:v('nm'),phone:v('ph'),date:`${dd}-${m}-${y}`,time:v('tm'),reason:v('rs'),note:v('ms'),website:v('hp')};
+  const data={name:v('nm'),phone:v('ph'),date:`${dd}-${m}-${y}`,time:v('tm'),reason:v('rs'),note:v('ms'),lang:v('lg'),website:v('hp')};
   const msg=`New appointment request (website)\nName: ${data.name}\nPhone: ${data.phone}\nDate: ${data.date}\nTime: ${data.time}\nReason: ${data.reason}`+(data.note?`\nNote: ${data.note}`:'');
   go.href='https://wa.me/919042366909?text='+encodeURIComponent(msg);
   sb.disabled=true;sb.textContent='Sending…';go.style.display='none';
@@ -211,7 +212,7 @@ f.addEventListener('submit',async e=>{
     const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:ctl.signal});
     const j=await r.json().catch(()=>({}));
     if(!r.ok||!j.ok)throw new Error(j.error||'failed');
-    out.textContent='Thank you! Your request has reached the clinic. We will call or WhatsApp you to confirm your time.';
+    out.textContent='Thank you! Your request has reached the clinic. You will get a WhatsApp confirmation with the clinic location.';
     f.reset();dt.value=today;sb.textContent='Request sent';
   }catch(err){
     out.textContent='We could not send it online. Tap “Open WhatsApp” to send your request directly, or call 90423 66909.';
