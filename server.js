@@ -152,6 +152,48 @@ async function sendWhatsApp(a) {
   } catch (_) {}
 }
 
+// ---------- Patient confirmation (template: appointment_confirmation) ----------
+// Template body variables: {{1}} name, {{2}} date, {{3}} time
+
+function toWhatsAppNumber(raw) {
+  let d = String(raw || "").replace(/\D/g, "");
+  if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  if (d.length === 10 && /^[6-9]/.test(d)) return "91" + d;
+  if (d.length === 12 && d.startsWith("91")) return d;
+  return "";
+}
+
+async function sendPatientConfirmation(a) {
+  const tpl = process.env.PATIENT_TEMPLATE_NAME;
+  if (!tpl) return;
+  const to = toWhatsAppNumber(a.phone) || toWhatsAppNumber(a.callerNumber);
+  if (!to) {
+    console.log(`Patient confirmation skipped: no valid number (${a.phone || "-"})`);
+    return;
+  }
+  const p = [a.name || "there", a.date || "-", a.time || "-"].map((t) => ({
+    type: "text",
+    text: t.toString().slice(0, 100),
+  }));
+  const res = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to,
+      type: "template",
+      template: {
+        name: tpl,
+        language: { code: process.env.PATIENT_TEMPLATE_LANG || "en" },
+        components: [{ type: "body", parameters: p }],
+      },
+    }),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Patient WhatsApp error ${res.status}: ${text}`);
+  console.log(`Patient confirmation sent to ${to.slice(0, 4)}******${to.slice(-2)}`);
+}
+
 // ---------- routes ----------
 
 app.get("/", (_req, res) => res.send("Nethra webhook is running"));
@@ -236,8 +278,17 @@ app.post("/webhook", async (req, res) => {
     await saveToSheet(appt);
     console.log(`Call ${ex.id}: saved to sheet`);
 
-    await sendWhatsApp(appt);
-    console.log(`Call ${ex.id}: WhatsApp sent`);
+    try {
+      await sendWhatsApp(appt);
+      console.log(`Call ${ex.id}: WhatsApp sent`);
+    } catch (err) {
+      console.error(`Call ${ex.id}: clinic WhatsApp:`, err.message);
+    }
+    try {
+      await sendPatientConfirmation(appt);
+    } catch (err) {
+      console.error(`Call ${ex.id}: patient confirmation:`, err.message);
+    }
   } catch (err) {
     console.error(`Call ${ex.id}:`, err.message);
   }
@@ -301,6 +352,11 @@ app.post("/website-booking", async (req, res) => {
     console.log(`Website booking ${appt.executionId}: WhatsApp sent`);
   } catch (err) {
     console.error(`Website booking ${appt.executionId}: WhatsApp error:`, err.message);
+  }
+  try {
+    await sendPatientConfirmation(appt);
+  } catch (err) {
+    console.error(`Website booking ${appt.executionId}: patient confirmation:`, err.message);
   }
 });
 
