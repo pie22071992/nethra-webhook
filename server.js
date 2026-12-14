@@ -341,6 +341,20 @@ async function registerPhone() {
     console.log("Phone already connected, skipping register");
     return;
   }
+  const waba = process.env.WHATSAPP_WABA_ID || "1891642862016884";
+  try {
+    const s = await fetch(`https://graph.facebook.com/v21.0/${waba}/subscribed_apps`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
+    });
+    console.log(`WABA subscribe ${waba}: ${s.status} ${await s.text()}`);
+    const l = await fetch(`https://graph.facebook.com/v21.0/${waba}/subscribed_apps`, {
+      headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}` },
+    });
+    console.log(`WABA apps: ${l.status} ${(await l.text()).slice(0, 400)}`);
+  } catch (e) {
+    console.error("WABA subscribe error:", e.message);
+  }
   const pin = String(require("crypto").randomInt(100000, 1000000));
   try {
     const r = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/register`, {
