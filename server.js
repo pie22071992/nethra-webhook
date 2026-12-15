@@ -18,10 +18,28 @@ const {
   SHEET_TAB = "Appointments",   // tab name inside the sheet
   WHATSAPP_TOKEN,               // Meta WhatsApp Cloud API access token
   WHATSAPP_PHONE_NUMBER_ID,     // Meta "Phone number ID" (not the phone number)
-  CLINIC_WHATSAPP_NUMBER,       // clinic's number with country code, digits only: 919876543210
+  CLINIC_WHATSAPP_NUMBER,       // alert numbers with country code, digits only; several allowed, comma-separated: 919042366909,918072934199
   WHATSAPP_TEMPLATE_NAME,       // approved template name (recommended)
   WHATSAPP_TEMPLATE_LANG = "en",
 } = process.env;
+
+const CLINIC_NUMBERS = String(CLINIC_WHATSAPP_NUMBER || "")
+  .split(",")
+  .map((n) => n.replace(/\D/g, ""))
+  .filter(Boolean);
+
+// Send to every alert number; one failing number does not stop the others
+async function toAllClinicNumbers(label, fn) {
+  const errors = [];
+  for (const to of CLINIC_NUMBERS) {
+    try {
+      await fn(to);
+    } catch (err) {
+      errors.push(`${to.slice(-4)}: ${err.message}`);
+    }
+  }
+  if (errors.length) throw new Error(`${label} failed for ${errors.join(" | ")}`);
+}
 
 // Calls already handled (Bolna sends several updates per call)
 const handled = new Set();
@@ -106,6 +124,10 @@ async function saveToSheet(a) {
 // ---------- WhatsApp (Meta Cloud API) ----------
 
 async function sendWhatsApp(a) {
+  return toAllClinicNumbers("Clinic alert", (to) => sendWhatsAppTo(to, a));
+}
+
+async function sendWhatsAppTo(to, a) {
   const url = `https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/messages`;
 
   let body;
@@ -118,7 +140,7 @@ async function sendWhatsApp(a) {
     }));
     body = {
       messaging_product: "whatsapp",
-      to: CLINIC_WHATSAPP_NUMBER,
+      to,
       type: "template",
       template: {
         name: WHATSAPP_TEMPLATE_NAME,
@@ -130,7 +152,7 @@ async function sendWhatsApp(a) {
     // Plain text only arrives if the clinic messaged this number in the last 24 hours
     body = {
       messaging_product: "whatsapp",
-      to: CLINIC_WHATSAPP_NUMBER,
+      to,
       type: "text",
       text: {
         body:
@@ -239,7 +261,7 @@ app.get("/meta-webhook", (req, res) => {
 });
 
 // ---------- Forward patient replies to the clinic ----------
-// Patients who reply to 81487 41036 are forwarded to CLINIC_WHATSAPP_NUMBER.
+// Patients who reply to 81487 41036 are forwarded to every CLINIC_WHATSAPP_NUMBER.
 // 1) plain text (only delivered if the clinic messaged 81487 41036 in the last 24 h)
 // 2) otherwise template REPLY_TEMPLATE_NAME (default "patient_reply"):
 //    {{1}} patient name, {{2}} patient number, {{3}} message
@@ -278,20 +300,24 @@ async function postMessage(body) {
 }
 
 async function forwardToClinic(from, name, text) {
+  return toAllClinicNumbers("Forward", (to) => forwardTo(to, from, name, text));
+}
+
+async function forwardTo(to, from, name, text) {
   const num = `+${from}`;
   const msg = oneLine(text, 900);
   const masked = `${from.slice(0, 4)}******${from.slice(-2)}`;
 
   let r = await postMessage({
-    to: CLINIC_WHATSAPP_NUMBER,
+    to,
     type: "text",
     text: { body: `Patient reply\nFrom: ${oneLine(name, 60)} (${num})\nMessage: ${msg}\n\nReply on WhatsApp: https://wa.me/${from}` },
   });
-  if (r.ok) return console.log(`Forwarded reply from ${masked} (text)`);
+  if (r.ok) return console.log(`Forwarded reply from ${masked} to ..${to.slice(-4)} (text)`);
 
   const tpl = process.env.REPLY_TEMPLATE_NAME || "patient_reply";
   r = await postMessage({
-    to: CLINIC_WHATSAPP_NUMBER,
+    to,
     type: "template",
     template: {
       name: tpl,
@@ -303,7 +329,7 @@ async function forwardToClinic(from, name, text) {
     },
   });
   if (!r.ok) throw new Error(`Forward error ${r.status}: ${r.text}`);
-  console.log(`Forwarded reply from ${masked} (template)`);
+  console.log(`Forwarded reply from ${masked} to ..${to.slice(-4)} (template)`);
 }
 
 function validMetaSignature(req) {
@@ -338,7 +364,7 @@ app.post("/meta-webhook", async (req, res) => {
           if (!m.from || !m.id || seenIncoming.has(m.id)) continue;
           seenIncoming.add(m.id);
           if (seenIncoming.size > 2000) seenIncoming.clear();
-          if (m.from === CLINIC_WHATSAPP_NUMBER) continue; // clinic itself, don't loop
+          if (CLINIC_NUMBERS.includes(m.from)) continue; // clinic/doctor itself, don't loop
           if (m.type === "reaction" || m.type === "unsupported") continue;
 
           const now = Date.now();
