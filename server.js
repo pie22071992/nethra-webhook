@@ -3,10 +3,12 @@
 // and send the clinic a WhatsApp message.
 
 const express = require("express");
+const crypto = require("crypto");
 const { google } = require("googleapis");
 
 const app = express();
-app.use(express.json({ limit: "2mb" }));
+// keep the raw body so Meta's signature can be checked
+app.use(express.json({ limit: "2mb", verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
 const {
   PORT = 3000,
@@ -236,7 +238,87 @@ app.get("/meta-webhook", (req, res) => {
   res.sendStatus(403);
 });
 
-app.post("/meta-webhook", (req, res) => {
+// ---------- Forward patient replies to the clinic ----------
+// Patients who reply to 81487 41036 are forwarded to CLINIC_WHATSAPP_NUMBER.
+// 1) plain text (only delivered if the clinic messaged 81487 41036 in the last 24 h)
+// 2) otherwise template REPLY_TEMPLATE_NAME (default "patient_reply"):
+//    {{1}} patient name, {{2}} patient number, {{3}} message
+
+const seenIncoming = new Set();
+const forwardHits = new Map(); // per-sender rate limit
+
+function oneLine(t, max) {
+  return String(t || "").replace(/\s+/g, " ").trim().slice(0, max) || "-";
+}
+
+function describeIncoming(m) {
+  switch (m.type) {
+    case "text": return m.text?.body;
+    case "button": return m.button?.text;
+    case "interactive":
+      return m.interactive?.button_reply?.title || m.interactive?.list_reply?.title;
+    case "image": return `[Photo] ${m.image?.caption || ""}`;
+    case "video": return `[Video] ${m.video?.caption || ""}`;
+    case "document": return `[Document] ${m.document?.filename || ""}`;
+    case "audio": return m.audio?.voice ? "[Voice note]" : "[Audio]";
+    case "location": return `[Location] ${m.location?.name || ""} ${m.location?.latitude},${m.location?.longitude}`;
+    case "sticker": return "[Sticker]";
+    case "reaction": return `[Reaction ${m.reaction?.emoji || ""}]`;
+    default: return `[${m.type}]`;
+  }
+}
+
+async function postMessage(body) {
+  const res = await fetch(`https://graph.facebook.com/v21.0/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", ...body }),
+  });
+  return { ok: res.ok, status: res.status, text: await res.text() };
+}
+
+async function forwardToClinic(from, name, text) {
+  const num = `+${from}`;
+  const msg = oneLine(text, 900);
+  const masked = `${from.slice(0, 4)}******${from.slice(-2)}`;
+
+  let r = await postMessage({
+    to: CLINIC_WHATSAPP_NUMBER,
+    type: "text",
+    text: { body: `Patient reply\nFrom: ${oneLine(name, 60)} (${num})\nMessage: ${msg}\n\nReply on WhatsApp: https://wa.me/${from}` },
+  });
+  if (r.ok) return console.log(`Forwarded reply from ${masked} (text)`);
+
+  const tpl = process.env.REPLY_TEMPLATE_NAME || "patient_reply";
+  r = await postMessage({
+    to: CLINIC_WHATSAPP_NUMBER,
+    type: "template",
+    template: {
+      name: tpl,
+      language: { code: process.env.REPLY_TEMPLATE_LANG || "en" },
+      components: [{
+        type: "body",
+        parameters: [oneLine(name, 60), num, msg].map((t) => ({ type: "text", text: t })),
+      }],
+    },
+  });
+  if (!r.ok) throw new Error(`Forward error ${r.status}: ${r.text}`);
+  console.log(`Forwarded reply from ${masked} (template)`);
+}
+
+function validMetaSignature(req) {
+  const secret = process.env.META_APP_SECRET;
+  if (!secret) return true; // not configured yet
+  const sig = req.get("x-hub-signature-256") || "";
+  const expected = "sha256=" + crypto.createHmac("sha256", secret).update(req.rawBody || "").digest("hex");
+  return sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
+app.post("/meta-webhook", async (req, res) => {
+  if (!validMetaSignature(req)) {
+    console.log("meta-webhook: bad signature, ignored");
+    return res.sendStatus(401);
+  }
   res.sendStatus(200);
   try {
     for (const entry of req.body?.entry || []) {
@@ -250,8 +332,26 @@ app.post("/meta-webhook", (req, res) => {
             `WA status: ${s.status} to ${s.recipient_id} id ${s.id}` + (errs ? ` ERROR: ${errs}` : "")
           );
         }
+        if (v.metadata?.phone_number_id && v.metadata.phone_number_id !== WHATSAPP_PHONE_NUMBER_ID) continue;
         for (const m of v.messages || []) {
-          console.log(`WA incoming from ${m.from}: ${m.type}`);
+          console.log(`WA incoming: ${m.type}`);
+          if (!m.from || !m.id || seenIncoming.has(m.id)) continue;
+          seenIncoming.add(m.id);
+          if (seenIncoming.size > 2000) seenIncoming.clear();
+          if (m.from === CLINIC_WHATSAPP_NUMBER) continue; // clinic itself, don't loop
+          if (m.type === "reaction" || m.type === "unsupported") continue;
+
+          const now = Date.now();
+          const hits = (forwardHits.get(m.from) || []).filter((t) => now - t < 10 * 60 * 1000);
+          if (hits.length >= 10) { console.log("Forward skipped: rate limit"); continue; }
+          forwardHits.set(m.from, [...hits, now]);
+
+          const contact = (v.contacts || []).find((c) => c.wa_id === m.from);
+          try {
+            await forwardToClinic(m.from, contact?.profile?.name, describeIncoming(m));
+          } catch (err) {
+            console.error(err.message);
+          }
         }
       }
     }
