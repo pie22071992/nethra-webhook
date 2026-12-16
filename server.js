@@ -5,6 +5,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { google } = require("googleapis");
+const emr = require("./emr");
 
 const app = express();
 // keep the raw body so Meta's signature can be checked
@@ -243,6 +244,8 @@ async function sendPatientConfirmation(a) {
 
 // ---------- routes ----------
 
+emr.setup(app, { notifyClinic: (a) => sendWhatsApp(a) });
+
 app.get("/", (_req, res) => res.send("Nethra webhook is running"));
 
 // ---------- Meta WhatsApp status webhook ----------
@@ -427,6 +430,7 @@ app.post("/webhook", async (req, res) => {
     if (await alreadyInSheet(ex.id)) return;          // safe after a restart
     await saveToSheet(appt);
     console.log(`Call ${ex.id}: saved to sheet`);
+    await emr.recordBooking(appt);
 
     try {
       await sendWhatsApp(appt);
@@ -493,6 +497,7 @@ app.post("/website-booking", async (req, res) => {
   try {
     await saveToSheet(appt);
     console.log(`Website booking ${appt.executionId}: saved to sheet`);
+    await emr.recordBooking(appt);
   } catch (err) {
     console.error(`Website booking ${appt.executionId}: sheet error:`, err.message);
     return res.status(500).json({ ok: false, error: "Could not save booking" });

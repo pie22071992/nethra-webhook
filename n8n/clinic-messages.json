@@ -1,0 +1,63 @@
+{
+  "name": "Chendure clinic messages",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [ { "field": "days", "triggerAtHour": 18 } ] } },
+      "name": "Every day 6 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-APP.onrender.com/jobs/run?task=reminders",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "x-jobs-key", "value": "PASTE_JOBS_KEY_HERE" } ] },
+        "options": { "timeout": 90000, "retry": { "maxTries": 3 } }
+      },
+      "name": "Send tomorrow's reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0]
+    },
+    {
+      "parameters": { "rule": { "interval": [ { "field": "days", "triggerAtHour": 10 } ] } },
+      "name": "Every day 10 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-APP.onrender.com/jobs/run?task=followups",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "x-jobs-key", "value": "PASTE_JOBS_KEY_HERE" } ] },
+        "options": { "timeout": 90000 }
+      },
+      "name": "Send follow-ups",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 160]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-APP.onrender.com/jobs/run?task=reviews",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [ { "name": "x-jobs-key", "value": "PASTE_JOBS_KEY_HERE" } ] },
+        "options": { "timeout": 90000 }
+      },
+      "name": "Send review reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 300]
+    }
+  ],
+  "connections": {
+    "Every day 6 PM": { "main": [ [ { "node": "Send tomorrow's reminders", "type": "main", "index": 0 } ] ] },
+    "Every day 10 AM": { "main": [ [ { "node": "Send follow-ups", "type": "main", "index": 0 }, { "node": "Send review reminders", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": { "timezone": "Asia/Kolkata", "executionOrder": "v1" }
+}
