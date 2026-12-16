@@ -62,8 +62,9 @@ function toast(msg, err) {
 }
 
 function openModal(html) { $("#sheet").innerHTML = html; $("#modal").classList.remove("hidden"); }
-function closeModal() { $("#modal").classList.add("hidden"); $("#sheet").innerHTML = ""; }
-$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+function closeModal() { $("#modal").classList.add("hidden"); $("#sheet").innerHTML = ""; $("#sheet").classList.remove("rx"); }
+// Tapping outside closes a form, but never the prescription pad (a resting palm must not lose the writing)
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && !$("#sheet").classList.contains("rx")) closeModal(); });
 
 const form = (el) => Object.fromEntries(new FormData(el).entries());
 
@@ -206,6 +207,9 @@ async function patientHome() {
     ${rw.loyalty ? `<li class="item"><div class="main"><div class="t">Regular patient: ${Number(rw.loyalty.pct)}% off</div>
       <div class="s">${rw.loyalty.eligible ? "You get this on your bills now" : `After ${rw.loyalty.needed} paid visits (you have ${rw.loyalty.paid})`}</div></div></li>` : ""}
   </ul></div>` : ""}
+  ${(d.prescriptions || []).length ? `<div class="card"><h3>Your prescriptions</h3><ul class="list">${d.prescriptions.map((x) => `
+    <li class="item"><div class="main"><div class="t">${nice(String(x.created_at).slice(0, 10))}</div><div class="s">${esc(x.doctor || "")}</div></div>
+    <a class="btn sm btn2" href="${esc(x.url)}" target="_blank" rel="noopener">View</a></li>`).join("")}</ul></div>` : ""}
   <div class="card"><h3>Your bills</h3>
     ${d.invoices.length ? `<ul class="list">${d.invoices.map((i) => `
       <li class="item"><div class="main"><div class="t">${esc(i.invoice_no)} · ${money(i.total)}</div><div class="s">${nice(i.date)}</div></div>
@@ -410,7 +414,8 @@ async function staffPatient(id, tab = "visits") {
     ${p.medical_history ? `<div class="alert">⚠️ ${esc(p.medical_history)}</div>` : ""}
     ${dues > 0 ? `<div class="note">Balance due: <b>${money(dues)}</b></div>` : ""}
     <div class="row" >
-      ${isDoctor() ? `<button class="sm" data-act="new-visit" data-pid="${p.id}">🦷 New visit</button>` : ""}
+      ${isDoctor() ? `<button class="sm" data-act="new-visit" data-pid="${p.id}">🦷 New visit</button>
+      <button class="sm" data-act="rx-new" data-pid="${p.id}">✍️ Prescription</button>` : ""}
       <button class="sm btn2" data-act="new-bill" data-pid="${p.id}">₹ New bill</button>
       <button class="sm btn2" data-act="new-appt" data-pid="${p.id}">📅 Book</button>
       <button class="sm btn2" data-act="send-app" data-pid="${p.id}">📲 Send app link</button>
@@ -418,7 +423,7 @@ async function staffPatient(id, tab = "visits") {
     </div>
   </div>
   ${rewardsCard(d.rewards, p)}
-  <div class="tabs">${[["visits", "Visits"], ["chart", "Dental chart"], ["bills", "Bills"], ["appts", "Appointments"]]
+  <div class="tabs">${[["visits", "Visits"], ["rx", "Prescriptions"], ["chart", "Dental chart"], ["bills", "Bills"], ["appts", "Appointments"]]
     .map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}</div>
   <div id="tab"></div>`;
   const box = $("#tab");
@@ -433,6 +438,12 @@ async function staffPatient(id, tab = "visits") {
       <button class="sm btn2" data-act="send-care" data-id="${v.id}">📲 Send care instructions</button></div>
       ${careHtml(v.care, p.lang)}` : ""}</div>`).join("")
     : `<div class="card empty">No visits yet.</div>`;
+  if (tab === "rx") box.innerHTML = (d.prescriptions || []).length ? `<div class="card"><ul class="list">${d.prescriptions.map((x) => `
+    <li class="item"><div class="main"><div class="t">${nice(String(x.created_at).slice(0, 10))} · ${esc(x.doctor || "")}</div>
+    <div class="s">${x.sent_at ? "Sent on WhatsApp ✓" : "Not sent"}</div></div>
+    <button class="sm btn2" data-act="rx-open" data-id="${x.id}">View</button>
+    <button class="sm btn2" data-act="rx-send" data-id="${x.id}">📲 Send</button></li>`).join("")}</ul></div>`
+    : `<div class="card empty">No prescriptions yet.${isDoctor() ? " Tap ✍️ Prescription to write one." : ""}</div>`;
   if (tab === "chart") box.innerHTML = chartHtml(d.teeth);
   if (tab === "bills") box.innerHTML = d.invoices.length ? `<div class="card"><ul class="list">${d.invoices.map((i) => `
     <li class="item"><div class="main"><div class="t">${esc(i.invoice_no)} · ${money(i.total)}</div>
@@ -445,6 +456,122 @@ async function staffPatient(id, tab = "visits") {
     <div class="s">${esc(a.reason || "")} · ${SOURCE[a.source] || esc(a.source)}${a.date_text && !a.date ? ` · said "${esc(a.date_text)}"` : ""}</div></div>
     <span class="chip ${a.status}">${STATUS[a.status]}</span><button class="sm btn2" data-act="set-date" data-id="${a.id}">Change</button></li>`).join("")}</ul></div>`
     : `<div class="card empty">No appointments.</div>`;
+}
+
+// ---------- handwritten prescription pad ----------
+const CLINIC = {
+  name: "Chendure Dental Care", doctor: "Dr. K. Harichandrika",
+  addr: "Annur–Karanampet Road, Samalapuram, Tamil Nadu 641663", phone: "90423 66909", hours: "9 AM – 9 PM, all days",
+};
+const RX_W = 1000, RX_H = 1414; // A4 shape
+
+function rxDoctor() {
+  const n = state.staff && state.staff.role === "doctor" ? String(state.staff.name || "").trim() : "";
+  if (!n) return CLINIC.doctor;
+  return /^dr\.?\s/i.test(n) ? n : "Dr. " + n;
+}
+
+function drawLetterhead(ctx, p, doctor) {
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, RX_W, RX_H);
+  ctx.fillStyle = "#0e6b63"; ctx.fillRect(0, 0, RX_W, 150);
+  ctx.fillStyle = "#fff"; ctx.textBaseline = "alphabetic";
+  ctx.font = "bold 46px system-ui, sans-serif"; ctx.fillText("🦷 " + CLINIC.name, 40, 68);
+  ctx.font = "600 26px system-ui, sans-serif"; ctx.fillText(doctor, 40, 108);
+  ctx.font = "20px system-ui, sans-serif"; ctx.fillText(CLINIC.addr, 40, 136);
+  ctx.textAlign = "right"; ctx.font = "600 26px system-ui, sans-serif"; ctx.fillText("📞 " + CLINIC.phone, RX_W - 40, 68);
+  ctx.font = "20px system-ui, sans-serif"; ctx.fillText(CLINIC.hours, RX_W - 40, 104); ctx.textAlign = "left";
+  // Patient details (filled in automatically)
+  ctx.fillStyle = "#17302d"; ctx.font = "24px system-ui, sans-serif";
+  const ageSex = [p.age ? p.age + " yrs" : "", p.gender || ""].filter(Boolean).join(" / ") || "-";
+  ctx.fillText("Name: ", 40, 200); ctx.font = "bold 26px system-ui, sans-serif"; ctx.fillText(String(p.name || "").slice(0, 34), 120, 200);
+  ctx.font = "24px system-ui, sans-serif"; ctx.textAlign = "right"; ctx.fillText("Date: " + nice(today()), RX_W - 40, 200); ctx.textAlign = "left";
+  ctx.fillText("Age / Sex: " + ageSex, 40, 240); ctx.fillText("ID: " + (p.patient_no || "-"), 420, 240);
+  ctx.textAlign = "right"; ctx.fillText("Ph: " + (p.phone || "-"), RX_W - 40, 240); ctx.textAlign = "left";
+  let y = 262;
+  if (p.medical_history) {
+    ctx.fillStyle = "#b3261e"; ctx.font = "20px system-ui, sans-serif";
+    ctx.fillText("⚠ " + String(p.medical_history).replace(/\s+/g, " ").slice(0, 80), 40, 282); y = 296;
+  }
+  ctx.strokeStyle = "#0e6b63"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(40, y + 8); ctx.lineTo(RX_W - 40, y + 8); ctx.stroke();
+  ctx.fillStyle = "#0e6b63"; ctx.font = "bold 64px serif"; ctx.fillText("℞", 40, y + 84);
+  // Signature and footer
+  ctx.strokeStyle = "#9bb3b0"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(RX_W - 380, RX_H - 120); ctx.lineTo(RX_W - 40, RX_H - 120); ctx.stroke();
+  ctx.fillStyle = "#17302d"; ctx.font = "600 22px system-ui, sans-serif"; ctx.textAlign = "right";
+  ctx.fillText(doctor, RX_W - 40, RX_H - 90); ctx.textAlign = "left";
+  ctx.fillStyle = "#4b6461"; ctx.font = "18px system-ui, sans-serif";
+  ctx.fillText("For any problem after treatment, call the clinic on " + CLINIC.phone + ".", 40, RX_H - 40);
+}
+
+function rxPad(pid) {
+  const p = state.current && state.current.patient;
+  if (!p || p.id !== pid) return toast("Open the patient first", true);
+  const doctor = rxDoctor();
+  openModal(`<div class="row between"><h2>✍️ Prescription · ${esc(p.name)}</h2><button class="sm btn2" data-act="close">Close</button></div>
+    <div class="rx-tools">
+      <button type="button" class="sm on" data-rx="pen" data-c="#1a237e">Blue</button>
+      <button type="button" class="sm btn2" data-rx="pen" data-c="#111">Black</button>
+      <button type="button" class="sm btn2" data-rx="pen" data-c="#c62828">Red</button>
+      <button type="button" class="sm btn2" data-rx="size">Thin</button>
+      <button type="button" class="sm btn2" data-rx="erase">Eraser</button>
+      <button type="button" class="sm btn2" data-rx="undo">Undo</button>
+      <button type="button" class="sm btn2" data-rx="clear">Clear</button>
+    </div>
+    <div class="rx-wrap"><canvas id="rx-bg" width="${RX_W}" height="${RX_H}"></canvas><canvas id="rx-ink" width="${RX_W}" height="${RX_H}"></canvas></div>
+    <p class="small muted">Write with the stylus or finger. Patient details are filled in for you. Once a stylus is used, finger touches are ignored so your palm can rest on the screen.</p>
+    <div class="actions"><button type="button" class="btn2" data-rx="save">Save only</button><button type="button" data-rx="send">Save &amp; send on WhatsApp</button></div>`);
+  $("#sheet").classList.add("rx");
+  const bg = $("#rx-bg"), ink = $("#rx-ink"), ctx = ink.getContext("2d");
+  drawLetterhead(bg.getContext("2d"), p, doctor);
+
+  const strokes = []; let cur = null, color = "#1a237e", thin = false, erase = false, penSeen = false;
+  const pos = (e) => { const r = ink.getBoundingClientRect(); return [(e.clientX - r.left) * RX_W / r.width, (e.clientY - r.top) * RX_H / r.height, e.pressure || 0.5]; };
+  const widthOf = (s, pr) => s.erase ? 34 : (s.thin ? 2.2 : 3.6) * (s.pen ? 0.6 + pr : 1);
+  function seg(s, a, b) {
+    ctx.globalCompositeOperation = s.erase ? "destination-out" : "source-over";
+    ctx.strokeStyle = s.color; ctx.lineCap = ctx.lineJoin = "round"; ctx.lineWidth = widthOf(s, b[2]);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  function redraw() {
+    ctx.clearRect(0, 0, RX_W, RX_H);
+    for (const s of strokes) { if (s.pts.length === 1) seg(s, s.pts[0], s.pts[0]); for (let i = 1; i < s.pts.length; i++) seg(s, s.pts[i - 1], s.pts[i]); }
+    ctx.globalCompositeOperation = "source-over";
+  }
+  ink.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "pen") penSeen = true;
+    if (penSeen && e.pointerType === "touch") return;
+    e.preventDefault(); ink.setPointerCapture(e.pointerId);
+    cur = { color, thin, erase, pen: e.pointerType === "pen", id: e.pointerId, pts: [pos(e)] }; strokes.push(cur); seg(cur, cur.pts[0], cur.pts[0]);
+  });
+  ink.addEventListener("pointermove", (e) => {
+    if (!cur || e.pointerId !== cur.id) return;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of evs) { const pt = pos(ev); seg(cur, cur.pts[cur.pts.length - 1], pt); cur.pts.push(pt); }
+  });
+  const end = (e) => { if (cur && e.pointerId === cur.id) { cur = null; ctx.globalCompositeOperation = "source-over"; } };
+  ink.addEventListener("pointerup", end); ink.addEventListener("pointercancel", end);
+
+  const tools = $(".rx-tools");
+  tools.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rx]"); if (!b) return;
+    const k = b.dataset.rx;
+    if (k === "pen") { color = b.dataset.c; erase = false; tools.querySelectorAll("[data-rx=pen],[data-rx=erase]").forEach((x) => x.className = "sm btn2"); b.className = "sm on"; }
+    if (k === "erase") { erase = true; tools.querySelectorAll("[data-rx=pen]").forEach((x) => x.className = "sm btn2"); b.className = "sm on"; }
+    if (k === "size") { thin = !thin; b.textContent = thin ? "Thick" : "Thin"; }
+    if (k === "undo") { strokes.pop(); redraw(); }
+    if (k === "clear") { if (!confirmTap(b)) return; strokes.length = 0; redraw(); }
+  });
+
+  const save = (send, btn) => act(btn, async () => {
+    if (!strokes.some((s) => !s.erase)) throw new Error("Write the prescription first");
+    const out = document.createElement("canvas"); out.width = RX_W; out.height = RX_H;
+    const o = out.getContext("2d"); o.drawImage(bg, 0, 0); o.drawImage(ink, 0, 0);
+    const r = await api("POST", `/staff/patients/${p.id}/rx`, { image: out.toDataURL("image/png"), send, doctor });
+    if (send && !r.sent) toast("Saved, but WhatsApp did not send: " + (r.send_error || "try Send again"), true);
+    else toast(send ? "Prescription sent on WhatsApp" : "Prescription saved");
+    go(`#/staff/patient/${p.id}/rx`);
+  });
+  $("[data-rx=save]").onclick = (e) => save(false, e.currentTarget);
+  $("[data-rx=send]").onclick = (e) => save(true, e.currentTarget);
 }
 
 function rewardsCard(rw, p) {
@@ -746,6 +873,9 @@ document.addEventListener("click", (e) => {
     case "add-pkg": return pkgForm();
     case "edit-pkg": return pkgForm((state.pkgs || []).find((x) => x.id === id));
     case "pkg-row": return $("#pi").insertAdjacentHTML("beforeend", `<div class="pkg-row"><input list="tl" class="pi-name" placeholder="Treatment"><input class="pi-count" inputmode="numeric" placeholder="Times"><span></span></div>`);
+    case "rx-new": return rxPad(pid);
+    case "rx-open": return run(async () => { const r = await api("GET", `/staff/rx/${id}/link`); window.open(r.url, "_blank", "noopener"); });
+    case "rx-send": return run(async () => { await api("POST", `/staff/rx/${id}/send`); toast("Prescription sent on WhatsApp"); render(); });
     case "add-care": return careForm();
     case "edit-care": return careForm((state.care || []).find((x) => x.id === id));
   }

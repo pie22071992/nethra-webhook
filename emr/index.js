@@ -249,6 +249,35 @@ async function sendCare(visitId, base) {
   return r;
 }
 
+// ---------- handwritten prescriptions ----------
+
+async function sendRx(rxId, base) {
+  const rx = must(await db.from("prescriptions").select("id, token, patient:patients(id, name, phone, lang)").eq("id", rxId).single());
+  const tpl = process.env.RX_TEMPLATE || "prescription_ready";
+  const link = `${base}/rx/${rx.token}`;
+  const r = await wa.template(rx.patient.phone, tpl, C.pickLang(rx.patient.lang), [rx.patient.name, link]);
+  await logMessage(rx.patient.id, "prescription", tpl, r);
+  if (r.ok) await db.from("prescriptions").update({ sent_at: new Date().toISOString() }).eq("id", rx.id);
+  return r;
+}
+
+const RX_TEXT = {
+  ta: { title: "மருந்துச் சீட்டு", print: "அச்சிட / சேமிக்க: உலாவி மெனுவில் Print அல்லது Download அழுத்தவும்." },
+  en: { title: "Prescription", print: "To print or save, use your browser's Print or Download option." },
+  hi: { title: "पर्चा", print: "प्रिंट या सेव करने के लिए ब्राउज़र में Print या Download चुनें।" },
+};
+
+function rxPage(rx) {
+  const L = RX_TEXT[rx.patient?.lang] ? rx.patient.lang : "en";
+  const e = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  return `<!doctype html><html lang="${L}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${RX_TEXT[L].title} · Chendure Dental Care</title>
+<style>body{margin:0;background:#eef3f2;font-family:system-ui,sans-serif;color:#17302d}main{max-width:820px;margin:0 auto;padding:14px}
+h1{font-size:18px;margin:6px 0 10px}img{width:100%;height:auto;background:#fff;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+p{font-size:13px;color:#4b6461}@media print{body{background:#fff}main{padding:0}h1,p{display:none}img{box-shadow:none;border-radius:0}}</style></head>
+<body><main><h1>${RX_TEXT[L].title} · ${e(rx.patient?.name)}</h1><img src="${rx.image}" alt="${RX_TEXT[L].title}"><p>${RX_TEXT[L].print}</p></main></body></html>`;
+}
+
 // Called by server.js after Nethra or the website books an appointment.
 async function recordBooking(a) {
   if (!enabled) return;
@@ -386,6 +415,16 @@ function setup(app, { notifyClinic } = {}) {
     res.send(C.carePage(v, v.patient, req.query.lang));
   }));
 
+  // Prescription link sent on WhatsApp (long random token, no login needed)
+  app.get("/rx/:token", wrap(async (req, res) => {
+    if (!enabled || !/^[a-f0-9]{64}$/.test(req.params.token)) return res.status(404).send("Not found");
+    const rx = must(await db.from("prescriptions").select("image, patient:patients(name, lang)").eq("token", req.params.token).maybeSingle());
+    if (!rx) return res.status(404).send("Not found");
+    res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    res.set("Cache-Control", "private, no-store");
+    res.send(rxPage(rx));
+  }));
+
   const api = express.Router();
   api.use((req, res, next) => {
     if (!enabled) return res.status(503).json({ error: "Clinic app not set up yet (Supabase keys missing)" });
@@ -461,12 +500,13 @@ function setup(app, { notifyClinic } = {}) {
 
   api.get("/staff/patients/:id", staffOnly(), wrap(async (req, res) => {
     const id = req.params.id;
-    const [p, appts, visits, teeth, invoices] = await Promise.all([
+    const [p, appts, visits, teeth, invoices, rxs] = await Promise.all([
       db.from("patients").select("*").eq("id", id).maybeSingle(),
       db.from("appointments").select("*").eq("patient_id", id).order("date", { ascending: false, nullsFirst: true }),
       db.from("visits").select("*").eq("patient_id", id).order("visit_date", { ascending: false }),
       db.from("tooth_records").select("*").eq("patient_id", id),
       db.from("invoices").select("*").eq("patient_id", id).order("created_at", { ascending: false }),
+      db.from("prescriptions").select("id, visit_id, doctor, sent_at, created_at").eq("patient_id", id).order("created_at", { ascending: false }),
     ]);
     const patient = must(p);
     if (!patient) return res.status(404).json({ error: "Patient not found" });
@@ -480,7 +520,7 @@ function setup(app, { notifyClinic } = {}) {
         packages: rw.packages, credits: rw.credits, loyalty: rw.loyalty, referred_by: referredBy,
         referral_code: patient.referral_code, ref_new_pct: rw.rules.ref_new_pct,
       },
-      patient, appointments: must(appts), teeth: must(teeth), invoices: must(invoices),
+      patient, appointments: must(appts), teeth: must(teeth), invoices: must(invoices), prescriptions: must(rxs),
       visits: must(visits).map((v) => (clinical ? v : {
         id: v.id, visit_date: v.visit_date, doctor: v.doctor, treatment_done: v.treatment_done, next_visit: v.next_visit,
         care: v.care, care_sent_at: v.care_sent_at,
@@ -590,6 +630,34 @@ function setup(app, { notifyClinic } = {}) {
     const r = await sendCare(req.params.id, baseUrl(req));
     if (!r.ok) return res.status(r.skipped ? 400 : 502).json({ error: r.skipped ? r.reason : "WhatsApp did not send: " + (r.reason || r.status) });
     res.json({ ok: true });
+  }));
+
+  // ----- handwritten prescription pad (doctor) -----
+  api.post("/staff/patients/:id/rx", staffOnly("doctor"), wrap(async (req, res) => {
+    const image = String(req.body.image || "");
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 1_500_000) {
+      return res.status(400).json({ error: "The prescription page could not be read. Please try again." });
+    }
+    const p = must(await db.from("patients").select("id").eq("id", req.params.id).maybeSingle());
+    if (!p) return res.status(404).json({ error: "Patient not found" });
+    const rx = must(await db.from("prescriptions").insert({
+      patient_id: p.id, visit_id: req.body.visit_id || null, image,
+      doctor: str(req.body.doctor, 80) || req.staff.name || null, created_by: req.staff.id,
+    }).select("id, doctor, sent_at, created_at").single());
+    if (!req.body.send) return res.json({ ...rx, sent: false });
+    const r = await sendRx(rx.id, baseUrl(req)).catch((e) => ({ ok: false, reason: e.message }));
+    res.json({ ...rx, sent: r.ok, send_error: r.ok ? undefined : (r.reason || "not sent") });
+  }));
+
+  api.post("/staff/rx/:id/send", staffOnly(), wrap(async (req, res) => {
+    const r = await sendRx(req.params.id, baseUrl(req));
+    if (!r.ok) return res.status(502).json({ error: "WhatsApp did not send: " + (r.reason || r.status) });
+    res.json({ ok: true });
+  }));
+
+  api.get("/staff/rx/:id/link", staffOnly(), wrap(async (req, res) => {
+    const rx = must(await db.from("prescriptions").select("token").eq("id", req.params.id).single());
+    res.json({ url: `${baseUrl(req)}/rx/${rx.token}` });
   }));
 
   // ----- care instruction list (admin edits) -----
@@ -796,17 +864,19 @@ function setup(app, { notifyClinic } = {}) {
 
   api.get("/patient/me", patientOnly, wrap(async (req, res) => {
     const id = req.patientId;
-    const [p, appts, visits, invoices] = await Promise.all([
+    const [p, appts, visits, invoices, rxs] = await Promise.all([
       db.from("patients").select("name, phone, patient_no, lang, referral_code").eq("id", id).single(),
       db.from("appointments").select("id, date, date_text, time, reason, status").eq("patient_id", id).order("date", { ascending: false, nullsFirst: true }).limit(30),
       db.from("visits").select("visit_date, doctor, treatment_done, prescription, advice, next_visit, care, care_token").eq("patient_id", id).order("visit_date", { ascending: false }).limit(30),
       db.from("invoices").select("invoice_no, date, total, paid, status, token").eq("patient_id", id).order("created_at", { ascending: false }).limit(30),
+      db.from("prescriptions").select("doctor, created_at, token").eq("patient_id", id).order("created_at", { ascending: false }).limit(30),
     ]);
     const rw = await rewardsFor(id);
     res.json({
       patient: must(p), appointments: must(appts),
       visits: must(visits).map((v) => ({ ...v, care_url: (v.care || []).length ? `/care/${v.care_token}` : null, care_token: undefined })),
       invoices: must(invoices).map((i) => ({ ...i, url: `/bill/${i.token}`, token: undefined })),
+      prescriptions: must(rxs).map((x) => ({ doctor: x.doctor, created_at: x.created_at, url: `/rx/${x.token}` })),
       rewards: {
         ref_new_pct: rw.rules.ref_new_pct, ref_referrer_amount: rw.rules.ref_referrer_amount,
         credits: rw.credits.map((c) => ({ kind: c.kind, amount: c.amount, percent: c.percent, note: c.note })),
