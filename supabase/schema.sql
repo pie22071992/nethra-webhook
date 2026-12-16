@@ -138,3 +138,10 @@ insert into treatments (name) values
   ('Denture'), ('X-ray (IOPA)'), ('Kids Filling'), ('Kids Root Canal'),
   ('Gum Treatment'), ('Oral Cancer Screening')
 on conflict (name) do nothing;
+
+-- Only the server's service_role key may use these tables (public and logged-in API keys get nothing).
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
