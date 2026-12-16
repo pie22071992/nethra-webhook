@@ -215,7 +215,7 @@ async function patientHome() {
   ${past.length ? `<div class="card"><h3>Past appointments</h3><ul class="list">${past.slice(0, 10).map((a) => `
     <li class="item"><div class="main"><div class="t">${a.date ? nice(a.date) : esc(a.date_text || "")}</div><div class="s">${esc(a.reason || "")}</div></div>
     <span class="chip ${a.status}">${STATUS[a.status]}</span></li>`).join("")}</ul></div>` : ""}
-  <a class="btn btn2 wide center" href="tel:+917965861808">📞 Call the clinic</a>`;
+  <a class="btn btn2 wide center" href="tel:+919042366909">📞 Call the clinic</a>`;
   $("#p-lang").onchange = (e) => act(null, async () => { await api("POST", "/patient/lang", { lang: e.target.value }); toast("Saved"); render(); });
 }
 
