@@ -8,6 +8,8 @@ const { createClient } = require("@supabase/supabase-js");
 const U = require("./util");
 const wa = require("./whatsapp");
 const { billPage } = require("./bill");
+const R = require("./rewards");
+const C = require("./care");
 
 const {
   SUPABASE_URL,
@@ -112,6 +114,7 @@ function sameOrigin(req, res, next) {
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((err) => {
+    if (err.status && err.status < 500 && !res.headersSent) return res.status(err.status).json({ error: err.message });
     console.error("EMR:", err.message);
     if (!res.headersSent) res.status(500).json({ error: "Something went wrong. Please try again." });
   });
@@ -135,7 +138,7 @@ async function upsertPatient({ name, phone, lang }) {
     return found;
   }
   return must(
-    await db.from("patients").insert({ name: name || "Unknown", phone: p10, lang: lang || "ta" }).select().single()
+    await db.from("patients").insert({ name: name || "Unknown", phone: p10, lang: C.pickLang(lang) }).select().single()
   );
 }
 
@@ -149,9 +152,101 @@ async function logMessage(patientId, kind, template, r) {
   });
 }
 
-async function invoiceTotals(items, discount) {
-  const sub = (items || []).reduce((s, i) => s + num(i.qty || 1) * num(i.price), 0);
-  return Math.max(0, Math.round((sub - num(discount)) * 100) / 100);
+// ---------- referrals, credits, packages, loyalty ----------
+
+async function getRules() {
+  const row = must(await db.from("settings").select("value").eq("key", "rewards").maybeSingle());
+  return R.cleanRules(row?.value || R.DEFAULTS);
+}
+
+// Find a patient by referral code, patient no (CDC-0001) or phone
+async function findPatientByRef(ref) {
+  const r = String(ref || "").trim();
+  if (!r) return null;
+  const phone = U.phone10(r);
+  if (phone) return must(await db.from("patients").select("id, name, patient_no").eq("phone", phone).maybeSingle());
+  const up = r.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20);
+  if (/^CDC-\d+$/.test(up)) return must(await db.from("patients").select("id, name, patient_no").eq("patient_no", up).maybeSingle());
+  return must(await db.from("patients").select("id, name, patient_no").eq("referral_code", up).maybeSingle());
+}
+
+async function paidCount(patientId) {
+  const r = await db.from("invoices").select("id", { count: "exact", head: true }).eq("patient_id", patientId).eq("status", "paid");
+  if (r.error) throw new Error(r.error.message);
+  return r.count || 0;
+}
+
+const userError = (msg) => Object.assign(new Error(msg), { status: 400 });
+
+// Link a new patient to the patient who referred them, and give the new patient their welcome credit.
+// Only once, and only before the new patient has any paid bill.
+async function setReferral(patient, ref) {
+  if (!ref || patient.referred_by) return null;
+  const by = await findPatientByRef(ref);
+  if (!by) throw userError("Referred-by patient not found (use their phone, patient ID or referral code)");
+  if (by.id === patient.id) throw userError("A patient can't refer themselves");
+  if (await paidCount(patient.id)) throw userError("Referral can only be added before the first paid bill");
+  const linked = must(await db.from("patients").update({ referred_by: by.id }).eq("id", patient.id).is("referred_by", null).select("id"));
+  if (!linked.length) return null;
+  const rules = await getRules();
+  if (rules.ref_new_pct > 0) {
+    must(await db.from("credits").insert({
+      patient_id: patient.id, kind: "referral_new", percent: rules.ref_new_pct,
+      note: `Referred by ${by.name}`, source_patient_id: by.id,
+    }));
+  }
+  return by;
+}
+
+// When a referred patient's first bill is fully paid, the referrer gets their credit.
+async function rewardReferrer(patientId) {
+  const p = must(await db.from("patients").select("id, name, referred_by, referral_rewarded").eq("id", patientId).single());
+  if (!p.referred_by || p.referral_rewarded) return;
+  const done = must(await db.from("patients").update({ referral_rewarded: true }).eq("id", p.id).eq("referral_rewarded", false).select("id"));
+  if (!done.length) return; // already done by another request
+  const rules = await getRules();
+  if (rules.ref_referrer_amount > 0) {
+    must(await db.from("credits").insert({
+      patient_id: p.referred_by, kind: "referral_referrer", amount: rules.ref_referrer_amount,
+      note: `Referred ${p.name}`, source_patient_id: p.id,
+    }));
+  }
+}
+
+// Everything a bill needs to know: valid packages, unused credits, loyalty
+async function rewardsFor(patientId) {
+  const [pk, cr, rules, paid] = await Promise.all([
+    db.from("patient_packages").select("*").eq("patient_id", patientId).gte("valid_until", U.todayIST()).order("created_at"),
+    db.from("credits").select("*").eq("patient_id", patientId).is("used_invoice_id", null).order("created_at"),
+    getRules(),
+    paidCount(patientId),
+  ]);
+  const loyalty = {
+    on: rules.loyalty_on, pct: rules.loyalty_pct, needed: rules.loyalty_visits, paid,
+    eligible: rules.loyalty_on && rules.loyalty_pct > 0 && paid >= rules.loyalty_visits,
+  };
+  return { packages: must(pk), credits: must(cr), loyalty, rules };
+}
+
+// ---------- care instructions ----------
+
+async function careFor(treatmentText) {
+  if (!String(treatmentText || "").trim()) return [];
+  const list = must(await db.from("care_instructions").select("*").eq("active", true));
+  return C.matchCare(treatmentText, list).map(C.snapshot);
+}
+
+async function sendCare(visitId, base) {
+  const v = must(await db.from("visits").select("id, care, care_token, patient:patients(id, name, phone, lang)").eq("id", visitId).single());
+  if (!(v.care || []).length) return { ok: false, skipped: true, reason: "No care instructions on this visit" };
+  const tpl = process.env.CARE_TEMPLATE || "care_instructions";
+  const lang = C.pickLang(v.patient.lang);
+  const link = `${base}/care/${v.care_token}`;
+  const r = await wa.template(v.patient.phone, tpl, lang,
+    [v.patient.name, C.careNames(v.care, lang), link], [v.patient.name, C.careNames(v.care, "en"), link]);
+  await logMessage(v.patient.id, "care", tpl, r);
+  if (r.ok) await db.from("visits").update({ care_sent_at: new Date().toISOString() }).eq("id", v.id);
+  return r;
 }
 
 // Called by server.js after Nethra or the website books an appointment.
@@ -281,6 +376,16 @@ function setup(app, { notifyClinic } = {}) {
     res.send(billPage(inv));
   }));
 
+  // Care instructions link sent on WhatsApp (long random token, no login needed)
+  app.get("/care/:token", wrap(async (req, res) => {
+    if (!enabled || !/^[a-f0-9]{64}$/.test(req.params.token)) return res.status(404).send("Not found");
+    const v = must(await db.from("visits").select("visit_date, care, patient:patients(name, lang)").eq("care_token", req.params.token).maybeSingle());
+    if (!v || !(v.care || []).length) return res.status(404).send("Not found");
+    res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+    res.set("Cache-Control", "private, no-store");
+    res.send(C.carePage(v, v.patient, req.query.lang));
+  }));
+
   const api = express.Router();
   api.use((req, res, next) => {
     if (!enabled) return res.status(503).json({ error: "Clinic app not set up yet (Supabase keys missing)" });
@@ -345,8 +450,12 @@ function setup(app, { notifyClinic } = {}) {
     const p = must(await db.from("patients").insert({
       name: str(req.body.name, 80), phone, gender: str(req.body.gender, 10) || null,
       age: num(req.body.age) || null, address: str(req.body.address, 300) || null,
-      medical_history: str(req.body.medical_history, 1000) || null, lang: req.body.lang === "en" ? "en" : "ta",
+      medical_history: str(req.body.medical_history, 1000) || null, lang: C.pickLang(req.body.lang),
     }).select().single());
+    if (str(req.body.referred_by_ref, 40)) {
+      try { await setReferral(p, str(req.body.referred_by_ref, 40)); }
+      catch (e) { return res.status(e.status || 500).json({ error: `Patient saved, but: ${e.message}`, id: p.id }); }
+    }
     res.json(p);
   }));
 
@@ -363,10 +472,18 @@ function setup(app, { notifyClinic } = {}) {
     if (!patient) return res.status(404).json({ error: "Patient not found" });
     delete patient.portal_token;
     const clinical = ["doctor", "admin"].includes(req.staff.role);
+    const rw = await rewardsFor(id);
+    const referredBy = patient.referred_by
+      ? must(await db.from("patients").select("id, name, patient_no").eq("id", patient.referred_by).maybeSingle()) : null;
     res.json({
+      rewards: {
+        packages: rw.packages, credits: rw.credits, loyalty: rw.loyalty, referred_by: referredBy,
+        referral_code: patient.referral_code, ref_new_pct: rw.rules.ref_new_pct,
+      },
       patient, appointments: must(appts), teeth: must(teeth), invoices: must(invoices),
       visits: must(visits).map((v) => (clinical ? v : {
         id: v.id, visit_date: v.visit_date, doctor: v.doctor, treatment_done: v.treatment_done, next_visit: v.next_visit,
+        care: v.care, care_sent_at: v.care_sent_at,
       })),
     });
   }));
@@ -381,8 +498,10 @@ function setup(app, { notifyClinic } = {}) {
     }
     for (const k of ["gender", "address", "medical_history", "notes"]) if (req.body[k] !== undefined) upd[k] = str(req.body[k], 1000) || null;
     if (req.body.age !== undefined) upd.age = num(req.body.age) || null;
-    if (req.body.lang !== undefined) upd.lang = req.body.lang === "en" ? "en" : "ta";
-    res.json(must(await db.from("patients").update(upd).eq("id", req.params.id).select().single()));
+    if (req.body.lang !== undefined) upd.lang = C.pickLang(req.body.lang);
+    const p = must(await db.from("patients").update(upd).eq("id", req.params.id).select().single());
+    if (str(req.body.referred_by_ref, 40)) await setReferral(p, str(req.body.referred_by_ref, 40));
+    res.json(p);
   }));
 
   api.put("/staff/patients/:id/teeth/:tooth", staffOnly("doctor"), wrap(async (req, res) => {
@@ -438,18 +557,58 @@ function setup(app, { notifyClinic } = {}) {
     prescription: str(b.prescription, 2000) || null, advice: str(b.advice, 1000) || null, next_visit: isoOrNull(b.next_visit),
   });
 
+  // Treatment done -> attach matching care instructions and send them once on WhatsApp
+  async function careAfterSave(v, req) {
+    if (!(v.care || []).length || v.care_sent_at) return v;
+    const r = await sendCare(v.id, baseUrl(req)).catch((e) => ({ ok: false, reason: e.message }));
+    return { ...v, care_sent_at: r.ok ? new Date().toISOString() : null, care_send_error: r.ok ? undefined : (r.reason || "not sent") };
+  }
+
   api.post("/staff/visits", staffOnly("doctor"), wrap(async (req, res) => {
     if (!req.body.patient_id) return res.status(400).json({ error: "No patient" });
+    const fields = visitFields(req.body);
     const v = must(await db.from("visits").insert({
-      ...visitFields(req.body), patient_id: req.body.patient_id, appointment_id: req.body.appointment_id || null,
+      ...fields, care: await careFor(fields.treatment_done), patient_id: req.body.patient_id, appointment_id: req.body.appointment_id || null,
       visit_date: isoOrNull(req.body.visit_date) || U.todayIST(), created_by: req.staff.id,
     }).select().single());
     if (req.body.appointment_id) await db.from("appointments").update({ status: "done" }).eq("id", req.body.appointment_id);
-    res.json(v);
+    res.json(await careAfterSave(v, req));
   }));
 
   api.put("/staff/visits/:id", staffOnly("doctor"), wrap(async (req, res) => {
-    res.json(must(await db.from("visits").update(visitFields(req.body)).eq("id", req.params.id).select().single()));
+    const fields = visitFields(req.body);
+    const old = must(await db.from("visits").select("care").eq("id", req.params.id).single());
+    const care = await careFor(fields.treatment_done);
+    const topics = (list) => JSON.stringify((list || []).map((c) => c.topic).sort());
+    // Different topics than before -> send again with the new list
+    const upd = { ...fields, care, ...(topics(old.care) === topics(care) ? {} : { care_sent_at: null }) };
+    const v = must(await db.from("visits").update(upd).eq("id", req.params.id).select().single());
+    res.json(await careAfterSave(v, req));
+  }));
+
+  api.post("/staff/visits/:id/send-care", staffOnly(), wrap(async (req, res) => {
+    const r = await sendCare(req.params.id, baseUrl(req));
+    if (!r.ok) return res.status(r.skipped ? 400 : 502).json({ error: r.skipped ? r.reason : "WhatsApp did not send: " + (r.reason || r.status) });
+    res.json({ ok: true });
+  }));
+
+  // ----- care instruction list (admin edits) -----
+  api.get("/staff/care", staffOnly(), wrap(async (_req, res) => {
+    res.json(must(await db.from("care_instructions").select("*").order("name_en")));
+  }));
+
+  api.post("/staff/care", staffOnly("admin"), wrap(async (req, res) => {
+    const b = req.body;
+    const name_en = str(b.name_en, 80);
+    if (!name_en) return res.status(400).json({ error: "English name needed" });
+    const topic = str(b.topic, 40) || name_en.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
+    const row = {
+      topic, name_en, name_ta: str(b.name_ta, 80), name_hi: str(b.name_hi, 80),
+      keywords: str(b.keywords, 300).toLowerCase(),
+      text_en: str(b.text_en, 3000), text_ta: str(b.text_ta, 3000), text_hi: str(b.text_hi, 3000),
+      active: b.active !== false && b.active !== "false", updated_at: new Date().toISOString(),
+    };
+    res.json(must(await db.from("care_instructions").upsert(row, { onConflict: "topic" }).select().single()));
   }));
 
   // ----- billing -----
@@ -467,14 +626,42 @@ function setup(app, { notifyClinic } = {}) {
     .map((i) => ({ name: str(i.name, 80), qty: Math.max(1, Math.round(num(i.qty) || 1)), price: Math.max(0, num(i.price)) }))
     .filter((i) => i.name);
 
+  // Offers for a bill (package treatments are applied automatically; other offers start ticked and can be unticked)
+  const useSet = (u) => (Array.isArray(u) ? new Set(u.map((x) => str(x, 60))) : null);
+
+  api.post("/staff/invoices/preview", staffOnly(), wrap(async (req, res) => {
+    if (!req.body.patient_id) return res.status(400).json({ error: "No patient" });
+    const rw = await rewardsFor(req.body.patient_id);
+    const out = R.computeDiscounts({
+      items: cleanItems(req.body.items), packages: rw.packages, credits: rw.credits, loyalty: rw.loyalty,
+      use: useSet(req.body.use), manual: Math.max(0, num(req.body.discount)),
+    });
+    res.json({ subtotal: out.subtotal, lines: out.lines, discount: out.discount, total: out.total, offers: out.offers });
+  }));
+
   api.post("/staff/invoices", staffOnly(), wrap(async (req, res) => {
     const items = cleanItems(req.body.items);
     if (!req.body.patient_id || !items.length) return res.status(400).json({ error: "Add at least one item" });
-    const discount = Math.max(0, num(req.body.discount));
-    const total = await invoiceTotals(items, discount);
-    res.json(must(await db.from("invoices").insert({
-      patient_id: req.body.patient_id, visit_id: req.body.visit_id || null, items, discount, total,
-    }).select().single()));
+    const rw = await rewardsFor(req.body.patient_id);
+    // The server works the discounts out again: amounts sent from the phone are never trusted.
+    const out = R.computeDiscounts({
+      items, packages: rw.packages, credits: rw.credits, loyalty: rw.loyalty,
+      use: useSet(req.body.use), manual: Math.max(0, num(req.body.discount)),
+    });
+    const inv = must(await db.from("invoices").insert({
+      patient_id: req.body.patient_id, visit_id: req.body.visit_id || null, items,
+      discount: out.discount, discount_lines: out.lines, total: out.total,
+    }).select().single());
+    for (const [ppId, remaining] of Object.entries(out.usedPackages)) {
+      await db.from("patient_packages").update({ remaining }).eq("id", ppId).eq("patient_id", req.body.patient_id);
+    }
+    for (const cId of out.usedCredits) {
+      await db.from("credits").update({ used_invoice_id: inv.id, used_at: new Date().toISOString() }).eq("id", cId).is("used_invoice_id", null);
+    }
+    for (const [cId, left] of Object.entries(out.partialCredits)) {
+      await db.from("credits").update({ amount: left }).eq("id", cId).is("used_invoice_id", null);
+    }
+    res.json(inv);
   }));
 
   api.post("/staff/invoices/:id/pay", staffOnly(), wrap(async (req, res) => {
@@ -485,7 +672,9 @@ function setup(app, { notifyClinic } = {}) {
     if (amount > due + 0.001) return res.status(400).json({ error: `Only ${U.money(due)} is due` });
     must(await db.from("payments").insert({ invoice_id: inv.id, amount, method: ["cash", "upi", "card"].includes(req.body.method) ? req.body.method : "cash" }));
     const paid = num(inv.paid) + amount;
-    res.json(must(await db.from("invoices").update({ paid, status: paid >= num(inv.total) - 0.001 ? "paid" : "partial" }).eq("id", inv.id).select().single()));
+    const updated = must(await db.from("invoices").update({ paid, status: paid >= num(inv.total) - 0.001 ? "paid" : "partial" }).eq("id", inv.id).select().single());
+    if (updated.status === "paid") await rewardReferrer(inv.patient_id).catch((e) => console.error("EMR referral reward:", e.message));
+    res.json(updated);
   }));
 
   api.post("/staff/invoices/:id/send", staffOnly(), wrap(async (req, res) => {
@@ -502,6 +691,46 @@ function setup(app, { notifyClinic } = {}) {
   api.get("/staff/invoices/:id/link", staffOnly(), wrap(async (req, res) => {
     const inv = must(await db.from("invoices").select("token").eq("id", req.params.id).single());
     res.json({ url: `${baseUrl(req)}/bill/${inv.token}` });
+  }));
+
+  // ----- rewards settings (admin changes, everyone reads) -----
+  api.get("/staff/rewards", staffOnly(), wrap(async (_req, res) => res.json(await getRules())));
+
+  api.put("/staff/rewards", staffOnly("admin"), wrap(async (req, res) => {
+    const value = R.cleanRules(req.body);
+    must(await db.from("settings").upsert({ key: "rewards", value, updated_at: new Date().toISOString() }, { onConflict: "key" }));
+    res.json(value);
+  }));
+
+  // ----- packages -----
+  api.get("/staff/packages", staffOnly(), wrap(async (req, res) => {
+    let q = db.from("packages").select("*").order("name");
+    if (req.staff.role !== "admin") q = q.eq("active", true);
+    res.json(must(await q));
+  }));
+
+  api.post("/staff/packages", staffOnly("admin"), wrap(async (req, res) => {
+    const pkg = R.cleanPackage(req.body);
+    if (!pkg.name) return res.status(400).json({ error: "Package name needed" });
+    if (!pkg.items.length && !pkg.discount_pct) return res.status(400).json({ error: "Add treatments or a % discount" });
+    res.json(must(await db.from("packages").upsert(pkg, { onConflict: "name" }).select().single()));
+  }));
+
+  // Sell a package: makes a bill for it and starts the package for the patient
+  api.post("/staff/patients/:id/packages", staffOnly(), wrap(async (req, res) => {
+    const pkg = must(await db.from("packages").select("*").eq("id", str(req.body.package_id, 40)).eq("active", true).maybeSingle());
+    if (!pkg) return res.status(404).json({ error: "Package not found" });
+    const items = [{ name: `Package: ${pkg.name}`, qty: 1, price: num(pkg.price) }];
+    const inv = must(await db.from("invoices").insert({
+      patient_id: req.params.id, items, discount: 0, discount_lines: [], total: num(pkg.price),
+    }).select().single());
+    const remaining = Object.fromEntries((pkg.items || []).map((i) => [i.name, num(i.count)]));
+    const valid = new Date(Date.parse(U.todayIST() + "T00:00:00Z") + num(pkg.validity_days) * 86400e3).toISOString().slice(0, 10);
+    const pp = must(await db.from("patient_packages").insert({
+      patient_id: req.params.id, package_id: pkg.id, name: pkg.name, remaining,
+      discount_pct: num(pkg.discount_pct), valid_until: valid, invoice_id: inv.id,
+    }).select().single());
+    res.json({ invoice: inv, package: pp });
   }));
 
   // ----- staff accounts (admin) -----
@@ -568,15 +797,29 @@ function setup(app, { notifyClinic } = {}) {
   api.get("/patient/me", patientOnly, wrap(async (req, res) => {
     const id = req.patientId;
     const [p, appts, visits, invoices] = await Promise.all([
-      db.from("patients").select("name, phone, patient_no, lang").eq("id", id).single(),
+      db.from("patients").select("name, phone, patient_no, lang, referral_code").eq("id", id).single(),
       db.from("appointments").select("id, date, date_text, time, reason, status").eq("patient_id", id).order("date", { ascending: false, nullsFirst: true }).limit(30),
-      db.from("visits").select("visit_date, doctor, treatment_done, prescription, advice, next_visit").eq("patient_id", id).order("visit_date", { ascending: false }).limit(30),
+      db.from("visits").select("visit_date, doctor, treatment_done, prescription, advice, next_visit, care, care_token").eq("patient_id", id).order("visit_date", { ascending: false }).limit(30),
       db.from("invoices").select("invoice_no, date, total, paid, status, token").eq("patient_id", id).order("created_at", { ascending: false }).limit(30),
     ]);
+    const rw = await rewardsFor(id);
     res.json({
-      patient: must(p), appointments: must(appts), visits: must(visits),
+      patient: must(p), appointments: must(appts),
+      visits: must(visits).map((v) => ({ ...v, care_url: (v.care || []).length ? `/care/${v.care_token}` : null, care_token: undefined })),
       invoices: must(invoices).map((i) => ({ ...i, url: `/bill/${i.token}`, token: undefined })),
+      rewards: {
+        ref_new_pct: rw.rules.ref_new_pct, ref_referrer_amount: rw.rules.ref_referrer_amount,
+        credits: rw.credits.map((c) => ({ kind: c.kind, amount: c.amount, percent: c.percent, note: c.note })),
+        packages: rw.packages.map((x) => ({ name: x.name, remaining: x.remaining, discount_pct: x.discount_pct, valid_until: x.valid_until })),
+        loyalty: rw.loyalty.on ? { pct: rw.loyalty.pct, needed: rw.loyalty.needed, paid: rw.loyalty.paid, eligible: rw.loyalty.eligible } : null,
+      },
     });
+  }));
+
+  api.post("/patient/lang", patientOnly, wrap(async (req, res) => {
+    const lang = C.pickLang(req.body.lang);
+    must(await db.from("patients").update({ lang }).eq("id", req.patientId));
+    res.json({ lang });
   }));
 
   api.post("/patient/appointments", patientOnly, wrap(async (req, res) => {

@@ -195,11 +195,13 @@ function pickLanguage(hint, transcript) {
   const h = String(hint || "").toLowerCase();
   if (/english|^en$/.test(h)) return "en";
   if (/tamil|தமிழ்|^ta$/.test(h)) return "ta";
+  if (/hindi|हिन्दी|हिंदी|^hi$/.test(h)) return "hi";
   const userLines = String(transcript || "")
     .split("\n")
     .filter((l) => /^user:/i.test(l))
     .join(" ");
   if (/[஀-௿]/.test(userLines)) return "ta";
+  if (/[ऀ-ॿ]/.test(userLines)) return "hi";
   return process.env.PATIENT_DEFAULT_LANG || "ta";
 }
 

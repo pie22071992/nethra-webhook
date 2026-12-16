@@ -19,6 +19,26 @@ const t12 = (t) => {
 const STATUS = { booked: "Booked", confirmed: "Confirmed", arrived: "Arrived", done: "Done", cancelled: "Cancelled", no_show: "No-show" };
 const SOURCE = { nethra: "Nethra call", website: "Website", patient_app: "App", reception: "Reception" };
 const isDoctor = () => state.staff && ["doctor", "admin"].includes(state.staff.role);
+const isAdmin = () => state.staff && state.staff.role === "admin";
+const LANG = { ta: "Tamil · தமிழ்", en: "English", hi: "Hindi · हिन्दी" };
+const langOptions = (sel) => Object.entries(LANG).map(([k, l]) => `<option value="${k}" ${k === (sel || "ta") ? "selected" : ""}>${l}</option>`).join("");
+const CARE_UI = {
+  ta: { title: "சிகிச்சைக்குப் பின் கவனிக்க வேண்டியவை", warn: "அதிக இரத்தப்போக்கு, வீக்கம் அல்லது காய்ச்சல் இருந்தால் 90423 66909 என்ற எண்ணில் கிளினிக்கை அழைக்கவும்." },
+  en: { title: "Care instructions", warn: "If you have heavy bleeding, swelling or fever, call the clinic on 90423 66909." },
+  hi: { title: "इलाज के बाद ध्यान रखने वाली बातें", warn: "अधिक खून बहने, सूजन या बुखार होने पर क्लिनिक को 90423 66909 पर कॉल करें।" },
+};
+function careHtml(care, lang) {
+  if (!care || !care.length) return "";
+  const L = CARE_UI[lang] ? lang : "ta";
+  return `<div class="care"><b>${CARE_UI[L].title}</b>${care.map((c) => `
+    <div><b>${esc(c.name?.[L] || c.name?.en)}</b><ul>${String(c.text?.[L] || c.text?.en || "").split("\n").filter((x) => x.trim())
+      .map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>`).join("")}<div class="warn">${CARE_UI[L].warn}</div></div>`;
+}
+const shareLink = (code, pct) => "https://wa.me/?text=" + encodeURIComponent(
+  `I get my dental treatment at Chendure Dental Care, Samalapuram. Tell them my referral code ${code} when you visit` +
+  (Number(pct) ? ` and get ${Number(pct)}% off your first bill.` : ".") + " Book: https://chendure-dental-care.onrender.com");
+const creditText = (c) => Number(c.percent) ? `${Number(c.percent)}% off your next bill` : `${money(c.amount)} off your next bill`;
+const pkgLeft = (x) => Object.entries(x.remaining || {}).map(([n, k]) => `${esc(n)} × ${Number(k)}`).join(", ");
 
 async function api(method, url, body) {
   const res = await fetch("/api" + url, {
@@ -149,9 +169,12 @@ async function patientHome() {
   state.patient = true; header();
   const up = d.appointments.filter((a) => ["booked", "confirmed"].includes(a.status) && (!a.date || a.date >= today()));
   const past = d.appointments.filter((a) => !up.includes(a));
+  const lang = d.patient.lang || "ta";
+  const rw = d.rewards || {};
   view.innerHTML = `
   <h2>Hello, ${esc(d.patient.name)}</h2>
-  <p class="muted small">Patient ID ${esc(d.patient.patient_no)}</p>
+  <div class="row between"><p class="muted small">Patient ID ${esc(d.patient.patient_no)}</p>
+    <div><label>Message language</label><select id="p-lang">${langOptions(lang)}</select></div></div>
   <div class="card">
     <div class="row between"><h3>Your appointments</h3><button class="sm" data-act="p-book">+ Book</button></div>
     ${up.length ? `<ul class="list">${up.map((a) => `
@@ -169,8 +192,20 @@ async function patientHome() {
         ${v.prescription ? `<div class="s"><b>Medicines:</b> ${esc(v.prescription)}</div>` : ""}
         ${v.advice ? `<div class="s"><b>Advice:</b> ${esc(v.advice)}</div>` : ""}
         ${v.next_visit ? `<div class="s"><b>Next visit:</b> ${nice(v.next_visit)}</div>` : ""}
+        ${careHtml(v.care, lang)}
       </div></div>`).join("") : `<p class="empty">Your visits will show here.</p>`}
   </div>
+  ${d.patient.referral_code ? `<div class="card"><h3>Refer a friend</h3>
+    <p class="small muted">Your referral code</p><div class="code">${esc(d.patient.referral_code)}</div>
+    <p class="small">${Number(rw.ref_new_pct) ? `Your friend gets ${Number(rw.ref_new_pct)}% off their first bill. ` : ""}${Number(rw.ref_referrer_amount) ? `You get ${money(rw.ref_referrer_amount)} off once they pay their first bill.` : ""}</p>
+    <a class="btn btn2" href="${shareLink(d.patient.referral_code, rw.ref_new_pct)}" target="_blank" rel="noopener">Share on WhatsApp</a></div>` : ""}
+  ${(rw.credits || []).length || (rw.packages || []).length || rw.loyalty ? `<div class="card"><h3>Your offers</h3><ul class="list">
+    ${(rw.credits || []).map((c) => `<li class="item"><div class="main"><div class="t">${creditText(c)}</div><div class="s">${esc(c.note || "")}</div></div></li>`).join("")}
+    ${(rw.packages || []).map((x) => `<li class="item"><div class="main"><div class="t">Package: ${esc(x.name)}</div>
+      <div class="s">${pkgLeft(x)}${Number(x.discount_pct) ? ` · ${Number(x.discount_pct)}% off other treatments` : ""} · valid till ${nice(x.valid_until)}</div></div></li>`).join("")}
+    ${rw.loyalty ? `<li class="item"><div class="main"><div class="t">Regular patient: ${Number(rw.loyalty.pct)}% off</div>
+      <div class="s">${rw.loyalty.eligible ? "You get this on your bills now" : `After ${rw.loyalty.needed} paid visits (you have ${rw.loyalty.paid})`}</div></div></li>` : ""}
+  </ul></div>` : ""}
   <div class="card"><h3>Your bills</h3>
     ${d.invoices.length ? `<ul class="list">${d.invoices.map((i) => `
       <li class="item"><div class="main"><div class="t">${esc(i.invoice_no)} · ${money(i.total)}</div><div class="s">${nice(i.date)}</div></div>
@@ -181,6 +216,7 @@ async function patientHome() {
     <li class="item"><div class="main"><div class="t">${a.date ? nice(a.date) : esc(a.date_text || "")}</div><div class="s">${esc(a.reason || "")}</div></div>
     <span class="chip ${a.status}">${STATUS[a.status]}</span></li>`).join("")}</ul></div>` : ""}
   <a class="btn btn2 wide center" href="tel:+917965861808">📞 Call the clinic</a>`;
+  $("#p-lang").onchange = (e) => act(null, async () => { await api("POST", "/patient/lang", { lang: e.target.value }); toast("Saved"); render(); });
 }
 
 function timeOptions(sel) {
@@ -315,14 +351,22 @@ function patientForm(p = {}) {
     <div><label>Age</label><input name="age" inputmode="numeric" value="${esc(p.age || "")}"></div></div>
     <div class="grid2"><div><label>Gender</label><select name="gender"><option value="">—</option>
       ${["Male", "Female", "Other"].map((g) => `<option ${p.gender === g ? "selected" : ""}>${g}</option>`).join("")}</select></div>
-    <div><label>WhatsApp language</label><select name="lang"><option value="ta" ${p.lang !== "en" ? "selected" : ""}>Tamil</option><option value="en" ${p.lang === "en" ? "selected" : ""}>English</option></select></div></div>
+    <div><label>WhatsApp language</label><select name="lang">${langOptions(p.lang)}</select></div></div>
     <label>Address</label><input name="address" value="${esc(p.address || "")}">
     <label>Medical history (allergies, BP, sugar, medicines)</label><textarea name="medical_history">${esc(p.medical_history || "")}</textarea>
     ${p.id ? `<label>Notes</label><textarea name="notes">${esc(p.notes || "")}</textarea>` : ""}
+    ${!p.referred_by ? `<label>Referred by (their phone, patient ID or referral code) — optional</label>
+      <input name="referred_by_ref" maxlength="40" autocomplete="off" placeholder="e.g. 98765 43210 or CDC-0012">` : ""}
     <div class="actions"><button type="button" class="btn2" data-act="close">Close</button><button type="submit">Save</button></div>
   </form>`);
   $("#f-pat").onsubmit = (e) => { e.preventDefault(); act(e.submitter, async () => {
-    const r = p.id ? await api("PUT", "/staff/patients/" + p.id, form(e.target)) : await api("POST", "/staff/patients", form(e.target));
+    let r;
+    try {
+      r = p.id ? await api("PUT", "/staff/patients/" + p.id, form(e.target)) : await api("POST", "/staff/patients", form(e.target));
+    } catch (err) {
+      if (/^Patient saved, but/.test(err.message)) { toast(err.message, true); closeModal(); return render(); }
+      throw err;
+    }
     toast("Saved"); closeModal(); go("#/staff/patient/" + r.id);
   }); };
 }
@@ -370,8 +414,10 @@ async function staffPatient(id, tab = "visits") {
       <button class="sm btn2" data-act="new-bill" data-pid="${p.id}">₹ New bill</button>
       <button class="sm btn2" data-act="new-appt" data-pid="${p.id}">📅 Book</button>
       <button class="sm btn2" data-act="send-app" data-pid="${p.id}">📲 Send app link</button>
+      <button class="sm btn2" data-act="sell-pkg" data-pid="${p.id}">🎁 Sell package</button>
     </div>
   </div>
+  ${rewardsCard(d.rewards, p)}
   <div class="tabs">${[["visits", "Visits"], ["chart", "Dental chart"], ["bills", "Bills"], ["appts", "Appointments"]]
     .map(([k, l]) => `<button class="${tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">${l}</button>`).join("")}</div>
   <div id="tab"></div>`;
@@ -381,7 +427,11 @@ async function staffPatient(id, tab = "visits") {
     ${isDoctor() ? `<button class="sm btn2" data-act="edit-visit" data-id="${v.id}">Edit</button>` : ""}</div>
     <dl class="kv">${[["Complaint", v.complaint], ["Findings", v.findings], ["Diagnosis", v.diagnosis], ["Treatment", v.treatment_done],
       ["Teeth", (v.teeth || []).join(", ")], ["Medicines", v.prescription], ["Advice", v.advice], ["Next visit", v.next_visit && nice(v.next_visit)]]
-      .filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join("")}</dl></div>`).join("")
+      .filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join("")}</dl>
+    ${(v.care || []).length ? `<div class="row between"><span class="small muted">Care instructions: ${v.care.map((c) => esc(c.name?.en || c.topic)).join(", ")}
+      ${v.care_sent_at ? " · sent ✓" : " · not sent"}</span>
+      <button class="sm btn2" data-act="send-care" data-id="${v.id}">📲 Send care instructions</button></div>
+      ${careHtml(v.care, p.lang)}` : ""}</div>`).join("")
     : `<div class="card empty">No visits yet.</div>`;
   if (tab === "chart") box.innerHTML = chartHtml(d.teeth);
   if (tab === "bills") box.innerHTML = d.invoices.length ? `<div class="card"><ul class="list">${d.invoices.map((i) => `
@@ -395,6 +445,36 @@ async function staffPatient(id, tab = "visits") {
     <div class="s">${esc(a.reason || "")} · ${SOURCE[a.source] || esc(a.source)}${a.date_text && !a.date ? ` · said "${esc(a.date_text)}"` : ""}</div></div>
     <span class="chip ${a.status}">${STATUS[a.status]}</span><button class="sm btn2" data-act="set-date" data-id="${a.id}">Change</button></li>`).join("")}</ul></div>`
     : `<div class="card empty">No appointments.</div>`;
+}
+
+function rewardsCard(rw, p) {
+  if (!rw) return "";
+  const shareUrl = rw.referral_code ? shareLink(rw.referral_code, rw.ref_new_pct) : "";
+  const items = [
+    ...(rw.credits || []).map((c) => `<li class="item"><div class="main"><div class="t">${Number(c.percent) ? Number(c.percent) + "% off" : money(c.amount) + " off"}</div><div class="s">${esc(c.note || "")}</div></div><span class="chip confirmed">credit</span></li>`),
+    ...(rw.packages || []).map((x) => `<li class="item"><div class="main"><div class="t">${esc(x.name)}</div><div class="s">${pkgLeft(x) || "—"}${Number(x.discount_pct) ? ` · ${Number(x.discount_pct)}% off others` : ""} · till ${nice(x.valid_until)}</div></div><span class="chip done">package</span></li>`),
+  ];
+  return `<div class="card"><div class="row between"><h3>Rewards</h3>
+    ${rw.referral_code ? `<div class="row"><span class="small muted">Referral code</span> <span class="code">${esc(rw.referral_code)}</span>
+      <a class="btn sm btn2" href="${shareUrl}" target="_blank" rel="noopener">Share</a></div>` : ""}</div>
+    ${rw.referred_by ? `<p class="small">Referred by <a href="#/staff/patient/${esc(rw.referred_by.id)}">${esc(rw.referred_by.name)} (${esc(rw.referred_by.patient_no)})</a></p>` : ""}
+    ${rw.loyalty?.on ? `<p class="small">Regular patient: ${rw.loyalty.paid} paid bill(s)${rw.loyalty.eligible ? ` · <b>${Number(rw.loyalty.pct)}% off applies</b>` : ` · ${Number(rw.loyalty.pct)}% off after ${rw.loyalty.needed}`}</p>` : ""}
+    ${items.length ? `<ul class="list">${items.join("")}</ul>` : `<p class="empty small">No credits or packages.</p>`}</div>`;
+}
+
+async function sellPackage(pid) {
+  const pkgs = await api("GET", "/staff/packages");
+  if (!pkgs.length) return toast(isAdmin() ? "Make a package first in More" : "No packages yet. Ask the admin to add one.", true);
+  openModal(`<h2>Sell a package</h2><form id="f-sell">
+    <label>Package</label><select name="package_id">${pkgs.filter((x) => x.active).map((x) => `<option value="${x.id}">${esc(x.name)} · ${money(x.price)}</option>`).join("")}</select>
+    <ul class="list">${pkgs.filter((x) => x.active).map((x) => `<li class="item"><div class="main"><div class="t">${esc(x.name)}</div>
+      <div class="s">${(x.items || []).map((i) => `${esc(i.name)} × ${i.count}`).join(", ") || "—"}${Number(x.discount_pct) ? ` · ${Number(x.discount_pct)}% off other treatments` : ""} · ${x.validity_days} days</div></div></li>`).join("")}</ul>
+    <p class="small muted">This makes a bill for the package. The package starts today.</p>
+    <div class="actions"><button type="button" class="btn2" data-act="close">Close</button><button type="submit">Sell</button></div></form>`);
+  $("#f-sell").onsubmit = (e) => { e.preventDefault(); act(e.submitter, async () => {
+    const r = await api("POST", `/staff/patients/${pid}/packages`, form(e.target));
+    toast("Package started"); billMenu(r.invoice.id, r.invoice);
+  }); };
 }
 
 // ----- dental chart (FDI numbering) -----
@@ -435,7 +515,7 @@ function visitForm(pid, aid, v = {}) {
     <label>Complaint</label><textarea name="complaint">${esc(v.complaint || "")}</textarea>
     <label>Findings</label><textarea name="findings">${esc(v.findings || "")}</textarea>
     <label>Diagnosis</label><input name="diagnosis" value="${esc(v.diagnosis || "")}">
-    <label>Treatment done</label><textarea name="treatment_done">${esc(v.treatment_done || "")}</textarea>
+    <label>Treatment done (care instructions are picked from this, e.g. "extraction 38", "RCT 46")</label><textarea name="treatment_done">${esc(v.treatment_done || "")}</textarea>
     <label>Medicines</label><textarea name="prescription" placeholder="One per line: name, dose, how many days">${esc(v.prescription || "")}</textarea>
     <label>Advice</label><input name="advice" value="${esc(v.advice || "")}">
     <label>Next visit (patient gets a WhatsApp reminder the day before)</label><input type="date" name="next_visit" value="${esc(v.next_visit || "")}">
@@ -443,9 +523,12 @@ function visitForm(pid, aid, v = {}) {
   $("#f-visit").onsubmit = (e) => { e.preventDefault(); act(e.submitter, async () => {
     const b = form(e.target);
     b.teeth = String(b.teeth || "").split(/[^\d]+/).filter(Boolean).map(Number);
-    if (v.id) await api("PUT", "/staff/visits/" + v.id, b);
-    else await api("POST", "/staff/visits", { ...b, patient_id: pid, appointment_id: aid || null });
-    toast("Visit saved"); closeModal(); go("#/staff/patient/" + pid + "/visits");
+    const r = v.id ? await api("PUT", "/staff/visits/" + v.id, b) : await api("POST", "/staff/visits", { ...b, patient_id: pid, appointment_id: aid || null });
+    const n = (r.care || []).length;
+    if (n && r.care_sent_at) toast("Visit saved · care instructions sent on WhatsApp");
+    else if (n) toast("Visit saved · care instructions not sent: " + (r.care_send_error || "try Send"), true);
+    else toast("Visit saved");
+    closeModal(); go("#/staff/patient/" + pid + "/visits");
   }); };
 }
 
@@ -458,18 +541,34 @@ async function billForm(pid) {
       ${state.treatments.map((t) => `<option value="${esc(t.name)}" data-p="${t.price}">${esc(t.name)}${Number(t.price) ? " · " + money(t.price) : ""}</option>`).join("")}
       <option value="__other">Other…</option></select>
     <div id="b-rows" ></div>
-    <div class="grid2"><div><label>Discount ₹</label><input id="b-disc" inputmode="decimal" value="0"></div><div class="total" id="b-total">₹0</div></div>
+    <div id="b-offers"></div>
+    <div class="grid2"><div><label>Extra discount ₹</label><input id="b-disc" inputmode="decimal" value="0"></div><div class="total" id="b-total">₹0</div></div>
     <div class="actions"><button type="button" class="btn2" data-act="close">Close</button><button id="b-save">Save bill</button></div>`);
+  const off = new Set(); // offers staff unticked
+  let offerKeys = [];
+  const useList = () => offerKeys.filter((k) => !off.has(k));
   const draw = () => {
     $("#b-rows").innerHTML = items.map((i, k) => `<div class="bill-row">
       <input data-k="${k}" data-f="name" value="${esc(i.name)}"><input data-k="${k}" data-f="qty" inputmode="numeric" value="${i.qty}">
       <input data-k="${k}" data-f="price" inputmode="decimal" value="${i.price}"><button class="sm danger" data-k="${k}" data-f="del">✕</button></div>`).join("");
     total();
   };
-  const total = () => {
-    const sub = items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.price) || 0), 0);
-    $("#b-total").textContent = money(Math.max(0, sub - (Number($("#b-disc").value) || 0)));
+  let seq = 0, timer;
+  const total = () => { clearTimeout(timer); timer = setTimeout(preview, 250); };
+  const preview = async () => {
+    const my = ++seq;
+    const clean = items.filter((i) => String(i.name).trim());
+    let r;
+    try { r = await api("POST", "/staff/invoices/preview", { patient_id: pid, items: clean, discount: $("#b-disc").value, use: offerKeys.length ? useList() : null }); }
+    catch (e) { return toast(e.message, true); }
+    if (my !== seq || !$("#b-offers")) return;
+    offerKeys = [...new Set(r.offers.map((o) => o.key))];
+    $("#b-offers").innerHTML = r.offers.length ? `<h3>Offers</h3>${r.offers.map((o) => `
+      <label class="offer"><input type="checkbox" data-key="${esc(o.key)}" ${off.has(o.key) ? "" : "checked"}>
+      <span>${esc(o.label)}</span><span class="amt">− ${money(o.amount)}</span></label>`).join("")}` : "";
+    $("#b-total").textContent = money(r.total);
   };
+  $("#b-offers").onchange = (e) => { const k = e.target.dataset.key; if (!k) return; if (e.target.checked) off.delete(k); else off.add(k); total(); };
   $("#b-add").onchange = (e) => {
     const o = e.target.selectedOptions[0]; if (!o.value) return;
     items.push({ name: o.value === "__other" ? "" : o.value, qty: 1, price: Number(o.dataset.p) || 0 });
@@ -479,7 +578,8 @@ async function billForm(pid) {
   $("#b-rows").onclick = (e) => { if (e.target.dataset.f === "del") { items.splice(Number(e.target.dataset.k), 1); draw(); } };
   $("#b-disc").oninput = total;
   $("#b-save").onclick = (e) => act(e.target, async () => {
-    const inv = await api("POST", "/staff/invoices", { patient_id: pid, items, discount: $("#b-disc").value });
+    clearTimeout(timer); await preview(); // staff see the final offers before saving
+    const inv = await api("POST", "/staff/invoices", { patient_id: pid, items, discount: $("#b-disc").value, use: offerKeys.length ? useList() : [] });
     toast("Bill " + inv.invoice_no + " saved"); billMenu(inv.id, inv);
   });
 }
@@ -504,19 +604,84 @@ function billMenu(id, inv) {
 async function staffMore() {
   if (!(await needStaff())) return;
   const admin = state.staff.role === "admin";
-  const [msgs, staff, treatments] = await Promise.all([
+  const [msgs, staff, treatments, rules, pkgs, care] = await Promise.all([
     api("GET", "/staff/messages"), admin ? api("GET", "/staff/staff") : [], admin ? api("GET", "/staff/treatments") : [],
+    admin ? api("GET", "/staff/rewards") : null, admin ? api("GET", "/staff/packages") : [], admin ? api("GET", "/staff/care") : [],
   ]);
+  state.pkgs = pkgs; state.care = care;
   view.innerHTML = `
   ${admin ? `<div class="card"><div class="row between"><h3>Staff logins</h3><button class="sm" data-act="add-staff">+ Add</button></div>
     <ul class="list">${staff.map((s) => `<li class="item"><div class="main"><div class="t">${esc(s.name)}</div><div class="s">${esc(s.username)} · ${esc(s.role)}</div></div>
     <button class="sm ${s.active ? "danger" : "btn2"}" data-act="staff-toggle" data-id="${s.id}" data-on="${s.active ? 0 : 1}">${s.active ? "Disable" : "Enable"}</button></li>`).join("") || `<p class="empty">No staff yet. Add doctors and reception.</p>`}</ul></div>
   <div class="card"><div class="row between"><h3>Price list</h3><button class="sm" data-act="add-price">+ Add</button></div>
-    <ul class="list">${treatments.map((t) => `<li class="item tap" data-act="edit-price" data-name="${esc(t.name)}" data-price="${t.price}"><div class="main">${esc(t.name)}</div><b>${Number(t.price) ? money(t.price) : "set price"}</b></li>`).join("")}</ul></div>` : ""}
+    <ul class="list">${treatments.map((t) => `<li class="item tap" data-act="edit-price" data-name="${esc(t.name)}" data-price="${t.price}"><div class="main">${esc(t.name)}</div><b>${Number(t.price) ? money(t.price) : "set price"}</b></li>`).join("")}</ul></div>
+  <div class="card"><h3>Referral and regular-patient discounts</h3><form id="f-rules">
+    <div class="grid2"><div><label>New patient (referred) gets % off first bill</label><input name="ref_new_pct" inputmode="decimal" value="${rules.ref_new_pct}"></div>
+    <div><label>Referrer gets ₹ credit (after friend's first bill is paid)</label><input name="ref_referrer_amount" inputmode="decimal" value="${rules.ref_referrer_amount}"></div></div>
+    <label class="check"><input type="checkbox" name="loyalty_on" ${rules.loyalty_on ? "checked" : ""}> Regular-patient discount on</label>
+    <div class="grid2"><div><label>After how many paid bills</label><input name="loyalty_visits" inputmode="numeric" value="${rules.loyalty_visits}"></div>
+    <div><label>% off for regular patients</label><input name="loyalty_pct" inputmode="decimal" value="${rules.loyalty_pct}"></div></div>
+    <p class="small muted">Set a value to 0 to turn that discount off. Staff can untick any offer on a bill.</p>
+    <div class="actions"><button type="submit">Save</button></div></form></div>
+  <div class="card"><div class="row between"><h3>Packages</h3><button class="sm" data-act="add-pkg">+ Add</button></div>
+    <ul class="list">${pkgs.map((x) => `<li class="item tap" data-act="edit-pkg" data-id="${x.id}"><div class="main"><div class="t">${esc(x.name)} · ${money(x.price)}</div>
+      <div class="s">${(x.items || []).map((i) => `${esc(i.name)} × ${i.count}`).join(", ") || "—"}${Number(x.discount_pct) ? ` · ${Number(x.discount_pct)}% off others` : ""} · ${x.validity_days} days</div></div>
+      ${x.active ? "" : `<span class="chip cancelled">off</span>`}</li>`).join("") || `<p class="empty">No packages yet. Example: "Family cleaning pack".</p>`}</ul></div>
+  <div class="card"><div class="row between"><h3>Care instructions</h3><button class="sm" data-act="add-care">+ Add</button></div>
+    <p class="small muted">Sent on WhatsApp and shown in the patient app when the doctor's "Treatment done" has one of the keywords.</p>
+    <ul class="list">${care.map((c) => `<li class="item tap" data-act="edit-care" data-id="${c.id}"><div class="main"><div class="t">${esc(c.name_en)}</div>
+      <div class="s">${esc(c.keywords)}</div></div>${c.active ? "" : `<span class="chip cancelled">off</span>`}</li>`).join("") || `<p class="empty">No care instructions yet.</p>`}</ul></div>` : ""}
   <div class="card"><h3>WhatsApp messages sent</h3><ul class="list">${msgs.map((m) => `
     <li class="item"><div class="main"><div class="t">${esc(m.patient?.name || "-")} · ${esc(m.kind)}</div>
     <div class="s">${new Date(m.created_at).toLocaleString("en-IN")}${m.detail ? " · " + esc(m.detail) : ""}</div></div>
     <span class="chip ${m.status === "sent" ? "done" : "cancelled"}">${esc(m.status)}</span></li>`).join("") || `<p class="empty">Nothing yet.</p>`}</ul></div>`;
+  const fr = $("#f-rules");
+  if (fr) fr.onsubmit = (e) => { e.preventDefault(); act(e.submitter, async () => {
+    const b = form(e.target); b.loyalty_on = Boolean(b.loyalty_on);
+    await api("PUT", "/staff/rewards", b); toast("Saved");
+  }); };
+}
+
+function pkgForm(x = { items: [], validity_days: 365, active: true }) {
+  if (!state.treatments.length) api("GET", "/staff/treatments").then((t) => { state.treatments = t; }).catch(() => {});
+  const rows = (x.items || []).concat([{ name: "", count: "" }, { name: "", count: "" }]);
+  const row = (i) => `<div class="pkg-row"><input list="tl" class="pi-name" value="${esc(i.name)}" placeholder="Treatment"><input class="pi-count" inputmode="numeric" value="${esc(i.count)}" placeholder="Times"><span></span></div>`;
+  openModal(`<h2>${x.id ? "Edit package" : "New package"}</h2><form id="f-pkg">
+    <label>Name</label><input name="name" value="${esc(x.name || "")}" ${x.id ? "readonly" : ""} required maxlength="80">
+    <div class="grid2"><div><label>Price ₹</label><input name="price" inputmode="decimal" value="${esc(x.price ?? "")}" required></div>
+    <div><label>Valid for (days)</label><input name="validity_days" inputmode="numeric" value="${esc(x.validity_days)}"></div></div>
+    <label>Treatments included (free while the package is valid)</label><div id="pi">${rows.map(row).join("")}</div>
+    <button type="button" class="sm btn2" data-act="pkg-row">+ Row</button>
+    <datalist id="tl">${state.treatments.map((t) => `<option value="${esc(t.name)}">`).join("")}</datalist>
+    <label>% off all other treatments while valid (optional)</label><input name="discount_pct" inputmode="decimal" value="${esc(x.discount_pct || 0)}">
+    <label class="check"><input type="checkbox" name="active" ${x.active !== false ? "checked" : ""}> Can be sold</label>
+    <div class="actions"><button type="button" class="btn2" data-act="close">Close</button><button type="submit">Save</button></div></form>`);
+  $("#f-pkg").onsubmit = (e) => { e.preventDefault(); act(e.submitter, async () => {
+    const b = form(e.target);
+    b.active = Boolean(b.active);
+    b.items = [...document.querySelectorAll("#pi .pkg-row")].map((r) => ({ name: $(".pi-name", r).value.trim(), count: Number($(".pi-count", r).value) || 0 }))
+      .filter((i) => i.name && i.count > 0);
+    await api("POST", "/staff/packages", b); toast("Saved"); render();
+  }); };
+}
+
+function careForm(c = { active: true }) {
+  openModal(`<h2>${c.id ? esc(c.name_en) : "New care instructions"}</h2><form id="f-care">
+    <label>Name (English)</label><input name="name_en" value="${esc(c.name_en || "")}" required maxlength="80">
+    <div class="grid2"><div><label>Name (Tamil)</label><input name="name_ta" value="${esc(c.name_ta || "")}"></div>
+    <div><label>Name (Hindi)</label><input name="name_hi" value="${esc(c.name_hi || "")}"></div></div>
+    <label>Keywords in "Treatment done" (comma-separated)</label><input name="keywords" value="${esc(c.keywords || "")}" placeholder="extraction, extract, wisdom">
+    <label>Instructions in English (one per line)</label><textarea name="text_en">${esc(c.text_en || "")}</textarea>
+    <label>Instructions in Tamil (one per line)</label><textarea name="text_ta">${esc(c.text_ta || "")}</textarea>
+    <label>Instructions in Hindi (one per line)</label><textarea name="text_hi">${esc(c.text_hi || "")}</textarea>
+    <p class="small muted">"Call the clinic on 90423 66909 if heavy bleeding, swelling or fever" is always added.</p>
+    <label class="check"><input type="checkbox" name="active" ${c.active !== false ? "checked" : ""}> In use</label>
+    <input type="hidden" name="topic" value="${esc(c.topic || "")}">
+    <div class="actions"><button type="button" class="btn2" data-act="close">Close</button><button type="submit">Save</button></div></form>`);
+  $("#f-care").onsubmit = (e) => { e.preventDefault(); act(e.submitter, async () => {
+    const b = form(e.target); b.active = Boolean(b.active);
+    await api("POST", "/staff/care", b); toast("Saved"); render();
+  }); };
 }
 
 function staffForm() {
@@ -576,6 +741,13 @@ document.addEventListener("click", (e) => {
     case "add-price": return priceForm();
     case "edit-price": return priceForm(el.dataset.name, el.dataset.price);
     case "price-off": return run(async () => { await api("POST", "/staff/treatments", { name: el.dataset.name, price: 0, active: false }); state.treatments = []; render(); });
+    case "sell-pkg": return run(() => sellPackage(pid));
+    case "send-care": return run(async () => { await api("POST", `/staff/visits/${id}/send-care`); toast("Care instructions sent on WhatsApp"); render(); });
+    case "add-pkg": return pkgForm();
+    case "edit-pkg": return pkgForm((state.pkgs || []).find((x) => x.id === id));
+    case "pkg-row": return $("#pi").insertAdjacentHTML("beforeend", `<div class="pkg-row"><input list="tl" class="pi-name" placeholder="Treatment"><input class="pi-count" inputmode="numeric" placeholder="Times"><span></span></div>`);
+    case "add-care": return careForm();
+    case "edit-care": return careForm((state.care || []).find((x) => x.id === id));
   }
 });
 

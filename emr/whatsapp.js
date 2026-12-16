@@ -1,4 +1,4 @@
-// WhatsApp templates for patients (reminders, follow-ups, bills, login codes).
+// WhatsApp templates for patients (reminders, follow-ups, bills, care instructions, login codes).
 const U = require("./util");
 
 const api = () => `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`;
@@ -19,18 +19,19 @@ async function post(body) {
   }
 }
 
-// Send a body-only template. Tries the patient's language, then English.
-async function template(phone, name, lang, vars) {
+// Send a body-only template. Tries the patient's language, then English
+// (enVars, if given, are used for the English try, e.g. an English treatment name).
+async function template(phone, name, lang, vars, enVars) {
   const p10 = U.phone10(phone);
   if (!p10) return { ok: false, skipped: true, reason: "no valid number" };
-  const parameters = vars.map((v) => ({ type: "text", text: String(v ?? "-").replace(/\s+/g, " ").slice(0, 300) || "-" }));
-  const send = (code) => post({
+  const params = (list) => list.map((v) => ({ type: "text", text: String(v ?? "-").replace(/\s+/g, " ").slice(0, 300) || "-" }));
+  const send = (code, list) => post({
     to: "91" + p10, type: "template",
-    template: { name, language: { code }, components: [{ type: "body", parameters }] },
+    template: { name, language: { code }, components: [{ type: "body", parameters: params(list) }] },
   });
   const first = lang && lang !== "en" ? lang : "en";
-  let r = await send(first);
-  if (!r.ok && first !== "en") r = await send("en");
+  let r = await send(first, first === "en" && enVars ? enVars : vars);
+  if (!r.ok && first !== "en") r = await send("en", enVars || vars);
   if (!r.ok) console.error(`WhatsApp ${name} to ..${p10.slice(-4)} failed: ${r.text?.slice(0, 300)}`);
   return r;
 }

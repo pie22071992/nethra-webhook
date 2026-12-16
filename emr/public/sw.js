@@ -1,5 +1,5 @@
 // Caches only the app shell. Patient data is never cached.
-const CACHE = "cdc-shell-v1";
+const CACHE = "cdc-shell-v2";
 const SHELL = ["/app/", "/app/app.css", "/app/app.js", "/app/manifest.webmanifest", "/app/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

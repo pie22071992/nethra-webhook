@@ -63,6 +63,7 @@ One app at `https://YOUR-APP.onrender.com/app/`, which is also the Play Store ap
 
 1. Create a free project at supabase.com and choose the Mumbai region.
 2. Open SQL Editor → New query, paste all of `supabase/schema.sql` and press Run.
+   Then a new query with all of `supabase/002_referrals_packages.sql` and press Run (referrals, packages, regular-patient discount, care instructions, Hindi).
 3. In Project Settings → API, copy the **Project URL** and the **service_role** key. Keep that key secret: it goes only into Render.
 
 ## B. Render environment variables (add these)
@@ -81,7 +82,7 @@ Then log in at `/app/` → Clinic staff using the admin details, open **More** a
 
 ## C. WhatsApp templates (WhatsApp Manager → Message templates)
 
-Make each one in **English** (`en`). You can add a **Tamil** (`ta`) version of the same name later, and patients set to Tamil will get that version.
+Make each one in **English** (`en`). You can add **Tamil** (`ta`) and **Hindi** (`hi`) versions of the same name; patients get their own language, or English if that version is missing.
 
 | Name | Category | Body |
 |---|---|---|
@@ -90,7 +91,12 @@ Make each one in **English** (`en`). You can add a **Tamil** (`ta`) version of t
 | review_reminder | Utility | `Vanakkam {{1}}, the doctor asked to see you again on {{2}} at Chendure Dental Care. Reply here to fix a time.` |
 | bill_ready | Utility | `Vanakkam {{1}}, your bill {{2}} for {{3}} from Chendure Dental Care: {{4}}` |
 | patient_app_link | Utility | `Vanakkam {{1}}, see your appointments, treatment and bills in the Chendure Dental Care app: {{2}}` |
+| care_instructions | Utility | en: `Hello {{1}}, here are your care instructions after your {{2}} at Chendure Dental Care: {{3}} If you have heavy bleeding, swelling or fever, call the clinic on 90423 66909.` |
+| | | ta: `வணக்கம் {{1}}, Chendure Dental Care-இல் உங்கள் {{2}} சிகிச்சைக்குப் பின் கவனிக்க வேண்டியவை: {{3}} அதிக இரத்தப்போக்கு, வீக்கம் அல்லது காய்ச்சல் இருந்தால் 90423 66909 என்ற எண்ணில் கிளினிக்கை அழைக்கவும்.` |
+| | | hi: `नमस्ते {{1}}, Chendure Dental Care में आपके {{2}} के बाद ध्यान रखने वाली बातें यहाँ देखें: {{3}} अधिक खून बहने, सूजन या बुखार होने पर क्लिनिक को 90423 66909 पर कॉल करें।` |
 | login_code | **Authentication** | (Meta writes the text; choose the "Copy code" button) |
+
+`care_instructions` is sent once when the doctor saves a visit whose "Treatment done" matches a care topic (More → Care instructions), and again from the visit's "Send care instructions" button. Optional env: `CARE_TEMPLATE` (default `care_instructions`).
 
 ## D. n8n (automatic messages)
 
