@@ -450,6 +450,52 @@ app.post("/webhook", async (req, res) => {
   }
 });
 
+// ---------- Praveen's personal call screener ----------
+// Bolna agent "Praveen Call Screener" posts here after each call.
+// A WhatsApp summary goes to Praveen's own number.
+// Template (default "call_summary", English) body variables:
+// {{1}} caller name, {{2}} caller number, {{3}} category, {{4}} message, {{5}} callback preference
+
+const SCREENER_AGENT_ID = process.env.SCREENER_AGENT_ID || "c0914561-b959-468c-9008-c8b8d6bf53e0";
+const SCREENER_TO = String(process.env.SCREENER_WHATSAPP_NUMBER || "919686083069").replace(/\D/g, "");
+
+app.post("/screener-webhook", async (req, res) => {
+  const ex = req.body || {};
+  if (ex.agent_id && ex.agent_id !== SCREENER_AGENT_ID) return res.status(403).send("wrong agent");
+  res.status(200).send("ok");
+
+  try {
+    if (ex.status !== "completed") return;
+    if (!ex.id || handled.has(ex.id)) return;
+    handled.add(ex.id);
+
+    const transcript = ex.transcript || "";
+    if (!/^user:/m.test(transcript)) return;           // caller never spoke
+
+    const data = flattenExtractions(ex.extracted_data);
+    const tel = ex.telephony_data || {};
+    const callerNumber = ex.user_number || tel.from_number || "";
+    const given = field(data, "Phone Number", "Phone");
+    const category = (field(data, "Category") || "normal").toLowerCase();
+    const label = category.includes("urgent") ? "URGENT" : category.includes("spam") ? "Spam" : "Normal";
+
+    const p = [
+      field(data, "Caller Name", "Name") || "Unknown",
+      /\d{6,}/.test(given) ? given : callerNumber || "-",
+      label,
+      field(data, "Message") || ex.summary || "-",
+      field(data, "Callback Preference") || "-",
+    ].map((t) => ({ type: "text", text: oneLine(String(t), 300) || "-" }));
+
+    const tpl = process.env.SCREENER_TEMPLATE_NAME || "call_summary";
+    const r = await sendTemplateTo(SCREENER_TO, tpl, process.env.SCREENER_TEMPLATE_LANG || "en", p);
+    if (!r.ok) throw new Error(`WhatsApp error ${r.status}: ${r.text}`);
+    console.log(`Screener call ${ex.id}: summary sent (${label})`);
+  } catch (err) {
+    console.error(`Screener call ${ex.id}:`, err.message);
+  }
+});
+
 // ---------- Website booking form ----------
 // The clinic website (chendure-dental-care.onrender.com) posts here.
 
